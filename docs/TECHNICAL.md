@@ -254,6 +254,7 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
 | 82 | CLOCKS | host → joiner | each second, per ship: time deployed (peak performance), each bay's replacement rate |
 | 83 | SHOT_FATES | host → joiner (droppable) | ordinary shots' ends: struck (point in the struck ship's frame, shield), taken off, turned (velocity, facing, side); with firing ship, weapon id hash, host clock and age |
 | 84 | VISUALS | host → joiner (droppable) | effects mods drew in AI or damage-listener frames: arc (ends held to ships, thickness, colours, sound), explosion, hit / smooth particle; frame kind and the drawing class's hash |
+| 85 | PACE | host → joiner (droppable), 2×/s | how fast the host's battle ran over the last half second against its wall clock (a float, 1 = real time); the joiner's `keepPace` follows it |
 | 76 | CHAT | both | joiner → host: a line (≤ 200 characters, ≤ 6 per 10 s, control characters dropped). Host → all: P number, name, line; `ChatLog` keeps the last 100 on each PC |
 | 64 | REFIT_DATA | host → joiner | what the refit screen shows (`RefitData`, 6.8): the ship (weapons by slot ≤ 160, bays ≤ 20, hull mods, S-mods, permanent mods ≤ 600 each; OP, vents, capacitors and S-mods with their limits), credits, story points, cargo, storage, submarkets (≤ 8: name, tariff, usable or why not, stock, what each won't sell or buy), known hull mods (≤ 600), base values (≤ 2,000); ≤ 300 items per list |
 
