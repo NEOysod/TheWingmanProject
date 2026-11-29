@@ -2,7 +2,22 @@
 
 ## Next (on the test branch)
 
-Protocol 64: everyone needs this build (0.9.4-beta can't play with it).
+Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
+
+- **A link whose delay swings (it fills up, then drains) no longer leaves the battle jumping to and fro.**
+  - **Battle speed:** a joiner runs its copy at the host's pace. That pace was judged from when updates arrived, so
+    updates coming later and later looked like the host's battle slowing, and a backlog clearing like it speeding:
+    the joiner's battle was slowed (to as little as a quarter) and sped up by turns. The host now says how fast its
+    battle runs against its own clock, twice a second (a new message, "battle pace"), and that is followed instead.
+    A slowdown below 85% is written to the log with its reason.
+  - **Jitter buffer** (if on): it followed a change in the link's delay at 3% of the time passing, so after a
+    second's change, others' ships were shown ahead of what had arrived (guessed on, pulled back each update) or a
+    second behind, for half a minute. Now closed in a second or so, at once if over 0.6 s (written to the log).
+  - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
+    over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
+    The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to
+    the host's. The host writes down the first few uses that really didn't start there, with why (charges,
+    cooldown, flux, overload, phase).
 
 - **One handler for fast ship systems and teleports, vanilla or any mod's.** Fast movement is now told from how a
   ship moves, not from which system it has: a *burst* (faster, or changing speed faster, than its own engines

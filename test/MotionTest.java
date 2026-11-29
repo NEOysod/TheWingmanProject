@@ -21,6 +21,27 @@ public class MotionTest {
         return jx * jx + jy * jy > reach * reach;
     }
 
+    /**
+     * The jitter buffer's clock over a link whose one-way delay goes from {@code from} to {@code to} over {@code ramp}
+     * seconds (from 30 s in), with updates 30 a second and up to 20 ms late. Returns: how far behind the newest arrived
+     * update the moment shown is 3 s after the change ends, {@code after} s after the change ends, beyond the 50 ms a steady link wants; quick catch-ups; jumps; how far ahead of what had arrived it was at worst from 1 s after the change.
+     */
+    static float[] delayRun(float from, float to, float ramp, float after) {
+        wingman.net.Smoother.Delay d = new wingman.net.Smoother.Delay();
+        java.util.Random rnd = new java.util.Random(3);
+        float clock = 0f, next = 0f, dt = 1f / 60f, end = 30f + ramp + after, over = 0f, ahead = -1f;
+        while (clock < end) {
+            clock += dt;
+            float ow = clock < 30f ? from : clock < 30f + ramp ? from + (to - from) * (clock - 30f) / ramp : to;
+            if (clock >= next) { next += 1f / 30f; d.update(clock, clock - ow - rnd.nextFloat() * 0.02f); }
+            d.advance(clock);
+            float behind = clock - d.showing(clock);
+            over = behind - to - 0.05f;
+            if (clock > 30f + ramp + 1f) ahead = Math.max(ahead, ow - behind);
+        }
+        return new float[] { over, d.quick, d.jumps, ahead };
+    }
+
     public static void main(String[] a) {
         float tick = 1f / 30f;
         // bursts: a destroyer, top speed 90 with a 50 zero-flux boost, engines 60 units/s²
@@ -130,6 +151,21 @@ public class MotionTest {
             k.check(300f, 0f, eng, false);
             check(!k.check(300f, 0f, eng, true), "a burn drive running on either side: never taken for a knock");
             check(k.taken == 2, "and each one taken up counted");
+        }
+
+        // the jitter buffer's clock (Smoother.Delay) following the link's delay as it rises and falls
+        {
+            float[] dr = delayRun(1.35f, 0.155f, 10f, 3f);
+            check(dr[0] < 0.1f, "link drained (1.35 s one way to 0.155 s): others shown as of now again within 3 s (" + Math.round(dr[0] * 1000f) + " ms over)");
+            dr = delayRun(0.155f, 1.35f, 10f, 10f);
+            check(dr[0] < 0.05f && dr[3] < 0.05f, "link filled up (0.155 s to 1.35 s): settled within 10 s (" + Math.round(dr[0] * 1000f)
+                    + " ms over), at worst " + Math.round(dr[3] * 1000f) + " ms ahead of what had arrived from a second after");
+            dr = delayRun(0.155f, 0.155f, 10f, 3f);
+            check(dr[1] == 0f, "a steady link with 20 ms of jitter: the slow pace only, never the quick one");
+            dr = delayRun(0.155f, 1.155f, 0.02f, 10f);
+            check(dr[0] < 0.08f && dr[3] < 0.05f, "a second's change at once: followed within 10 s, not shown ahead of what arrived (" + Math.round(dr[0] * 1000f) + " ms over, " + dr[1] + " quick, " + dr[2] + " jumps, " + Math.round(dr[3] * 1000f) + " ms ahead at worst)");
+            dr = delayRun(1.155f, 0.155f, 0.02f, 1f);
+            check(dr[2] >= 1f && dr[0] < 0.1f, "a second's drop at once (a backlog cleared): shown as of now in one step (" + dr[2] + " jumps, " + Math.round(dr[0] * 1000f) + " ms over)");
         }
 
         System.out.println(failed == 0 ? "MOTION PASSED (" + checks + " checks)" : "MOTION FAILED (" + failed + " of " + checks + ")");

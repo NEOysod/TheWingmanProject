@@ -6,7 +6,7 @@ import java.io.IOException;
 public final class Msg {
     private Msg() {}
 
-    public static final int PROTOCOL_VERSION = 65;
+    public static final int PROTOCOL_VERSION = 66;
 
     // client -> host
     public static final byte HELLO = 1;     // int protocol, UTF name, ModList
@@ -130,6 +130,8 @@ public final class Msg {
     public static final byte SHOT_FATES = 83;
     /** host -> joiner: effects drawn by code that runs only on the host, or differently there (Extras.Visual). */
     public static final byte VISUALS = 84;
+    /** host -> joiner, twice a second: how fast the host's battle runs against its wall clock (a float; 1 = real time). */
+    public static final byte PACE = 85;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

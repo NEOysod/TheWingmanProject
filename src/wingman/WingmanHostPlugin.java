@@ -126,6 +126,26 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     /** Send everything in the next update: someone just joined, or an update could not be delivered. */
     private boolean fullNext = true;
     private float gameClock;
+    private long paceWall;
+    private float paceGame;
+
+    /**
+     * Twice a second, how fast this battle ran against the wall clock (its speed setting, and the slowdown of a low
+     * frame rate). A joiner runs its copy at that pace; it used to judge it from when updates arrived, so a link
+     * whose delay rose or fell looked like the battle slowing or speeding (see the joiner's keepPace).
+     */
+    private void tellPace() {
+        long now = System.nanoTime();
+        if (paceWall == 0L || engine.isPaused() || now - paceWall > 3000000000L) { paceWall = now; paceGame = gameClock; return; }
+        if (now - paceWall < 500000000L) return;
+        float rate = (gameClock - paceGame) / ((now - paceWall) / 1e9f);
+        paceWall = now;
+        paceGame = gameClock;
+        if (session == null || session.getPlayers().isEmpty() || !(rate > 0.01f && rate < 20f)) return;
+        Msg.W w = new Msg.W();
+        try { w.out.writeFloat(rate); } catch (java.io.IOException e) { return; }
+        session.broadcastDroppable(Msg.PACE, w.done());
+    }
     private int sentStates, possibleStates;
     /** Every fighter wing on the field gets a number, so a joiner can group fighters the way they are grouped here. */
     private final Map<FighterWingAPI, Integer> wingIds = new IdentityHashMap<FighterWingAPI, Integer>();
@@ -180,6 +200,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 if (!start()) return;
             }
             gameClock += amount; // battle time: stands still while paused, runs fast or slow with the battle
+            tellPace();
             step();
             keepRunningInCommandMap();
         } catch (Throwable t) {

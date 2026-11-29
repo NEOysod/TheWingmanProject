@@ -228,14 +228,14 @@ public class RemotePilotAI implements ShipAIPlugin {
      */
     private void useAtCursor(float wait) {
         ShipSystemAPI sys = ship.getSystem();
-        if (Dbg.on && sys != null && useLogs < 40) { checkIn = 0.3f; stateBefore = String.valueOf(sys.getState()); ammoBefore = sys.getAmmo(); }
+        if (sys != null && (Dbg.on ? useLogs < 40 : failLogs < 3)) { checkIn = 0.3f; stateBefore = String.valueOf(sys.getState()); ammoBefore = sys.getAmmo(); }
         ship.giveCommand(ShipCommand.USE_SYSTEM, new Vector2f(in.mouseX, in.mouseY), 0);
         systemCooldown = wait;
         sinceUse = 0f;
     }
     private float checkIn = -1f;
     private String stateBefore = "";
-    private int ammoBefore, useLogs;
+    private int ammoBefore, useLogs, failLogs;
 
     /** Debug log: a moment after each use, what the system did with it. */
     private void reportUse(float amount) {
@@ -247,6 +247,15 @@ public class RemotePilotAI implements ShipAIPlugin {
         if (sys == null) return;
         useLogs++;
         boolean took = !String.valueOf(sys.getState()).equals(stateBefore) || sys.getAmmo() < ammoBefore || sys.isActive();
+        if (!took && !Dbg.on) { // the first few that failed are always written down: why a joiner's system "never started"
+            failLogs++;
+            Global.getLogger(RemotePilotAI.class).info("Wingman system: " + sys.getId() + " on " + ship.getHullSpec().getHullId() + " did not start when its player used it"
+                    + " (was " + stateBefore + ", now " + sys.getState() + ", charges " + ammoBefore + " of " + sys.getMaxAmmo() + ", cooldown "
+                    + sys.getCooldownRemaining() + ", flux " + Math.round(ship.getFluxTracker().getCurrFlux()) + "/" + Math.round(ship.getFluxTracker().getMaxFlux())
+                    + (ship.getFluxTracker().isOverloadedOrVenting() ? ", overloaded or venting" : "") + (ship.isPhased() ? ", phased" : "") + ")");
+            return;
+        }
+        if (!Dbg.on) return;
         Dbg.info(RemotePilotAI.class, "Wingman system: " + ship.getName() + " " + sys.getId() + " used for its player: "
                 + (took ? "started" : "DID NOT START") + " (was " + stateBefore + ", now " + sys.getState() + ", charges " + ammoBefore + " -> " + sys.getAmmo()
                 + " of " + sys.getMaxAmmo() + ", cooldown " + sys.getCooldownRemaining() + ", flux " + Math.round(ship.getFluxTracker().getCurrFlux())

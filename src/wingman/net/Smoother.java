@@ -153,12 +153,13 @@ public final class Smoother {
      * The jitter buffer's clock: which host moment to show now. {@code base} is the usual gap between the host's
      * clock in an update and ours when it arrives (the promptest arrivals of the last few seconds); {@code delay}
      * is what the link needs on top: the latest an update has been lately, plus the gap between updates, plus a
-     * frame, at most MAX_DELAY. Together they move by at most 3% of the time passing, so the copies never jump
-     * back or forward, only run up to 3% slow or fast for a moment. Show host time {@link #showing(float)}.
+     * frame, at most MAX_DELAY. Together they move by 3% of the time passing while a little off, so the copies
+     * only run up to 3% slow or fast for a moment; further off (the link's delay rose or fell) they are closed in a
+     * second or so, and over SNAP at once. Show host time {@link #showing(float)}.
      */
     public static final class Delay {
         private float windowStart = -1f, baseNow = Float.MAX_VALUE, basePrev = Float.MAX_VALUE, maxLateNow, maxLatePrev,
-                lastHostTime = -1f, spacing = 1f / 30f, lastClock = -1f, wantBase;
+                lastHostTime = -1f, spacing = 1f / 30f, lastClock = -1f, wantBase, riseFrom = -1f, riseMin;
         public float delay = 0.1f, base = Float.NaN;
         /** What the delay is moving toward. */
         public float want = 0.1f;
@@ -167,11 +168,17 @@ public final class Smoother {
         public void update(float clock, float hostTime) {
             float gap = clock - hostTime;
             if (!Float.isNaN(base) && Math.abs(gap - base) > 1.5f) { // the clocks jumped apart (a pause, a new battle): start over
-                base = Float.NaN; baseNow = basePrev = Float.MAX_VALUE; maxLateNow = maxLatePrev = 0f; windowStart = -1f;
+                base = Float.NaN; baseNow = basePrev = Float.MAX_VALUE; maxLateNow = maxLatePrev = 0f; windowStart = -1f; riseFrom = -1f;
             }
             if (windowStart < 0f || clock - windowStart > 3f) {
                 basePrev = baseNow; maxLatePrev = maxLateNow; baseNow = Float.MAX_VALUE; maxLateNow = 0f; windowStart = clock;
             }
+            // Every update for half a second later than an update is let be (MAX_DELAY): the link's delay rose (it
+            // filled up). The promptest of those is the new base, at once, not once the old ones are 3 to 6 s old.
+            if (!Float.isNaN(base) && gap - Math.min(baseNow, basePrev) > MAX_DELAY) {
+                if (riseFrom < 0f) { riseFrom = clock; riseMin = gap; } else riseMin = Math.min(riseMin, gap);
+                if (clock - riseFrom >= 0.5f) { baseNow = basePrev = riseMin; maxLateNow = maxLatePrev = 0f; windowStart = clock; riseFrom = -1f; }
+            } else riseFrom = -1f;
             if (gap < baseNow) baseNow = gap;
             wantBase = Math.min(baseNow, basePrev);
             if (Float.isNaN(base)) base = wantBase;
@@ -188,6 +195,11 @@ public final class Smoother {
         /** What we show lags our clock by: base + delay, moved as one. */
         private float lag = Float.NaN;
         private boolean moving;
+        /** Beyond this the lag is closed quickly; beyond SNAP at once. */
+        static final float QUICK = 0.05f, SNAP = 0.6f;
+        /** How often the lag was put right at once (and by how much last), or closed quickly. */
+        public int jumps, quick;
+        public float lastJump;
 
         /**
          * Once a frame. The lag (base + delay) moves toward what is wanted at 3% of the time passing, and only
@@ -201,9 +213,23 @@ public final class Smoother {
             float target = wantBase + want;
             if (Float.isNaN(lag)) lag = target;
             float off = target - lag;
+            if (off > SNAP || off < -SNAP) { // the link's delay changed by a lot at once: shown as it is now, in one step
+                lastJump = off;
+                jumps++;
+                lag = target;
+                moving = false;
+                off = 0f;
+            }
             if (!moving && (off > 0.006f || off < -0.02f)) moving = true;
             if (moving) {
-                float step = 0.03f * dt;
+                // A little off: 3% of the time passing (unseen). More (the link's delay rose or fell since, as on a
+                // link that fills up and drains): until 0.9.4 that pace too, so a second's change took half a
+                // minute to follow, the copies shown ahead of what had arrived (guessed on, pulled back with each
+                // update) or a second behind. Now closed in a second or so: slowed to 60% while the delay grows,
+                // up to 1.6 times as fast while it shrinks.
+                float rate = Math.abs(off) <= QUICK ? 0.03f : off > 0f ? 0.4f : 0.6f;
+                float step = rate * dt;
+                if (Math.abs(off) > QUICK && rate > 0.03f && Math.abs(off) - step <= QUICK) quick++;
                 if (Math.abs(off) <= step) { lag = target; moving = false; } else lag += off > 0f ? step : -step;
             }
             delay = lag - wantBase;

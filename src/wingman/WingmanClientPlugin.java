@@ -450,7 +450,11 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
 
     private void step(float amount) throws Exception {
         clock += amount;
+        int jumpsBefore = bufferClock.jumps;
         bufferClock.advance(clock);
+        if (bufferClock.jumps != jumpsBefore && bufferLogs++ < 5) Global.getLogger(WingmanClientPlugin.class).info("Wingman: the link's delay "
+                + (bufferClock.lastJump > 0f ? "rose" : "fell") + " by " + Math.round(Math.abs(bufferClock.lastJump) * 1000f)
+                + " ms; other ships are shown as of now again, in one step");
         wingman.api.WingmanAPI.deliver();
         markPilots();
         applyAims();
@@ -1582,6 +1586,11 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             case Msg.CLOCKS:
                 if (cfg != null && cfg.syncStats) shipState.onClocks(p.data);
                 break;
+            case Msg.PACE: {
+                float r = Msg.reader(p.data).readFloat();
+                if (r > 0.01f && r < 20f) { hostRate = r; hostRateWall = System.nanoTime(); }
+                break;
+            }
             case Msg.VISUALS:
                 if (cfg != null && cfg.damageReports) visuals.onVisuals(p.data);
                 break;
@@ -5062,7 +5071,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
      * running at full speed, everything here would race ahead of the host between updates and be hauled back
      * at each one, the faster the thing the worse. So our battle is run at the host's real pace.
      */
-    private float pace = 1f, loggedPace = 1f;
+    private float pace = 1f, loggedPace = 1f, hostRate = 1f;
+    private long hostRateWall;
+    private int paceLogs;
     private long paceWall;
     private float paceHost, paceClock, paceMult;
     private boolean paceBroken;
@@ -5075,7 +5086,12 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     || wall - paceWall > 3000000000L || snap.hostTime < paceHost;
             if (restart) { paceWall = wall; paceHost = snap.hostTime; paceClock = clock; paceMult = hostTimeMult; return; }
             if (wall - paceWall < 500000000L) return; // judged over half a second at a time
-            float hostRan = snap.hostTime - paceHost, weRan = clock - paceClock;
+            // How far the host's battle ran meanwhile: from the pace it tells (its battle time against its own wall
+            // clock), else from its clock in the updates. Until 0.9.4 always the latter, so a link whose delay grew
+            // (the updates coming later and later) looked like the host's battle slowing, and one draining like it
+            // speeding: ours was slowed (to as little as a quarter) and sped up by turns, everything pulled to and fro.
+            boolean told = hostRateWall != 0L && wall - hostRateWall < 3000000000L;
+            float hostRan = told ? hostRate * (wall - paceWall) / 1e9f : snap.hostTime - paceHost, weRan = clock - paceClock;
             paceWall = wall; paceHost = snap.hostTime; paceClock = clock;
             if (weRan < 0.05f || hostRan < 0.02f) return;
             float ratio = hostRan / weRan;                 // below 1: the host's battle is running slower than ours
@@ -5085,6 +5101,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 loggedPace = pace;
                 Dbg.info(WingmanClientPlugin.class, "Wingman pace: this battle is now run at " + Math.round(pace * 100f) + "% speed to keep time with the host's ("
                         + (pace < 1f ? "the host's battle is running slow, usually a low frame rate there" : "this PC's battle was falling behind the host's") + ")");
+                if (pace < 0.85f && paceLogs++ < 3) Global.getLogger(WingmanClientPlugin.class).info("Wingman pace: this battle slowed to "
+                        + Math.round(pace * 100f) + "% to keep time with the host's (" + (told ? "the host says its battle runs at " + Math.round(hostRate * 100f)
+                        + "% of real time, usually a low frame rate there" : "judged from when updates arrive: the host's Wingman is older") + ")");
             }
         } catch (Throwable t) {
             paceBroken = true;
@@ -5096,6 +5115,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private final float[] gaps = new float[8];
     private int gapNext, gapCount, lateN;
     private float gapMin, lateSum;
+    private int bufferLogs;
     /** The jitter buffer's clock (see Smoother.Delay); fed every update, advanced every frame. */
     private final Smoother.Delay bufferClock = new Smoother.Delay();
     private int bufferedFrames, bufferedBetween;
@@ -5875,8 +5895,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 sysAwaiting = -1f;
                 return;
             }
-            // how long the host's answer can take: our round trip and a little more (0.8 s until it is known)
-            float wait = roundTrip < 0f ? 0.8f : Math.max(0.35f, Math.min(0.8f, roundTrip + 0.25f));
+            // how long the host's answer can take: our round trip and a little more (0.8 s until it is known). Until
+            // 0.9.4 at most 0.8 s: on a slower link a use the host did make was taken for one it didn't, and undone here
+            // while the real ship went on with it (a dash or a drift: our ship then hauled to where the real one went).
+            float wait = roundTrip < 0f ? 0.8f : Math.max(0.35f, Math.min(3f, roundTrip * 1.3f + 0.25f));
             if (clock - sysAwaiting < wait) return;
             if (sysRetries == 0) {
                 sysRetries = 1;
@@ -5930,7 +5952,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (sys == null) return;
             if (hostSysAmmo < 254 && sys.getMaxAmmo() > 0 && sys.getAmmo() != hostSysAmmo) {
                 sysAmmoOffFor += amount;
-                if (sysAmmoOffFor > 1.5f) { // not just a use on its way to the host or back
+                if (sysAmmoOffFor > Math.max(1.5f, roundTrip * 1.3f + 0.5f)) { // not just a use on its way to the host or back
                     sys.setAmmo(Math.min(hostSysAmmo, sys.getMaxAmmo()));
                     sysAmmoSetAt = clock;
                     sysAmmoOffFor = 0f;
@@ -5941,7 +5963,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             boolean hostReady = own.target.system == ShipSystemAPI.SystemState.IDLE.ordinal();
             if (hostReady && sys.getState() == ShipSystemAPI.SystemState.COOLDOWN) {
                 sysCoolOffFor += amount;
-                if (sysCoolOffFor > 1f) { sys.setCooldownRemaining(0f); sysCoolOffFor = 0f; }
+                // (for longer than an answer can take: the host's figure is a round trip behind ours)
+                if (sysCoolOffFor > Math.max(1f, roundTrip * 1.3f + 0.5f)) { sys.setCooldownRemaining(0f); sysCoolOffFor = 0f; }
             } else {
                 sysCoolOffFor = 0f;
             }

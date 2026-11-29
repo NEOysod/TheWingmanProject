@@ -851,15 +851,19 @@ sends `SYNC_REQ` and `CLAIM -1` (or opens the join form if not connected). Then 
     their end is the host's hit, which is not delayed) are shown at host time `Smoother.Delay.showing(clock)`:
     our clock minus *lag*, where lag = base (the promptest arrival gap of two 3 s windows) + delay (the latest an
     update has been lately + the gap between updates + a frame, ≤ 0.25 s). Lag moves toward its target at 3% of
-    the time passing, only once off by more than 6 ms (20 ms to shrink), so the picture never jumps, only runs up
-    to 3% slow or fast for a moment. The model is carried on from the update at or before the moment shown, so
+    the time passing, only once off by more than 6 ms (20 ms to shrink), so the picture only runs up to 3% slow or
+    fast for a moment; off by over 50 ms (the link's delay rose or fell) at 40% (growing: shown at 60% speed) or 60%
+    (shrinking), and over 0.6 s at once. Half a second of updates all later than MAX_DELAY beyond the base makes
+    the promptest of them the base at once (the link filled up), not once the old windows have gone. The model is carried on from the update at or before the moment shown, so
     never further than to the next one, which has arrived: lateness no longer matters. (Curves through the
     updates were tried and measured worse: rounded positions make a curve through them wobble.) The cost: other
     ships are that much later on screen; their shots too, so with `scriptedHits = match` more hits may need the
     host's copy. The detailed log reports the delay and how often an update past the shown moment was there.
 - **Battle speed:** `followHostTime` keeps the engine at the host's speed × `pace`; `keepPace` measures host time
   against local time every 0.5 s and moves `pace` 70% of the way when they differ by over 3% (0.25 to 1.1), so a
-  slow host doesn't make everything race ahead and snap back.
+  slow host doesn't make everything race ahead and snap back. Host time is the host's own figure (`PACE`, 2×/s:
+  its battle time over its wall clock, `WingmanHostPlugin.tellPace`) times the wall time passed here; only
+  without one (3 s) the updates' clocks, which a link's changing delay skews (it looked like the host slowing).
 
 ### 7.5 The player's own ship
 
