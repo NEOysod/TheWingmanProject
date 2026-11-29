@@ -450,6 +450,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
 
     private void step(float amount) throws Exception {
         clock += amount;
+        notePause();
         int jumpsBefore = bufferClock.jumps;
         bufferClock.advance(clock);
         if (bufferClock.jumps != jumpsBefore && bufferLogs++ < 5) Global.getLogger(WingmanClientPlugin.class).info("Wingman: the link's delay "
@@ -5345,7 +5346,11 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
 
     private static float closing(float err, float tol, float amount, float rate) {
         if (err <= 0.001f) return 0f;
-        if (amount <= 0f) return err > tol ? 1f : 0f;
+        // Paused: until 0.9.4 a copy beyond its tolerance was put on the host's figure at once (the host had paused a
+        // moment before us, so everything jumped back by that moment), and one within it stayed off until the battle
+        // ran on and then drifted over. Now, while the host's pause lasts, every copy glides onto the host's figure in
+        // a quarter of a second of real time (pauseGlide), so the battle starts again from exactly the host's.
+        if (amount <= 0f) return glide > 0f ? glide : err > tol ? 1f : 0f;
         float fade = Math.min(1f, amount);
         if (err <= tol) return fade;
         return Math.min(1f, fade + Math.min(1f, amount * rate) * ((err - tol) / err));
@@ -5361,7 +5366,22 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         return d;
     }
 
+    /** While the host's pause lasts: how much of a copy's gap to the host's figure to close this frame (see closing). */
+    private static float glide;
+    private float pauseGlide;
+    private long pauseWall;
+
+    /** Once a frame: pauseGlide from the real time passing while the host has paused (0 otherwise). */
+    private void notePause() {
+        long now = System.nanoTime();
+        float dt = pauseWall == 0L ? 0f : Math.min(0.1f, (now - pauseWall) / 1e9f);
+        pauseWall = now;
+        pauseGlide = hostPaused && engine.isPaused() ? Math.min(1f, dt * 12f) : 0f;
+    }
+
     private void apply(Puppet pp, boolean own, float amount) {
+        // (our own ship keeps its place: it is a moment ahead of the host's, as it will be again when both run on)
+        glide = own ? 0f : pauseGlide;
         Snapshot.ShipState t = pp.target;
         if (t == null) return;
         ShipAPI ship = pp.ship;
@@ -5689,6 +5709,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private void applyMissile(MissilePuppet mp, float amount) {
+        glide = pauseGlide;
         if (mp.wantTarget != -2) { // aim its script at the ship the host's copy is aimed at
             Puppet aim = puppets.get(mp.wantTarget);
             if (mp.wantTarget < 0 || aim != null) {

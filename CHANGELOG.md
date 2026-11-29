@@ -21,6 +21,11 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     away, flying as expected), until it falls back; effects that only look (EMP arcs and the like from AIs, asteroids)
     aren't sent to them meanwhile. The system's send buffer is kept to 64 KB so a full link shows up sooner. The
     host's traffic line says when: "link filled up (round trip up to … ms, usually … ms): updates limited … times".
+  - **No more jumps when the host pauses.** The host pauses a moment before a joiner hears of it, so everything
+    on the joiner's screen ran on a little and then jumped back (or, within its tolerance, stayed off and drifted
+    over once the battle ran on). Now, while the host's pause lasts, every copy glides onto where the host has it
+    in a quarter of a second, and the battle starts again from exactly the host's. Your own ship keeps its place
+    (it is a moment ahead of the host's, as it will be again when both run on).
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to
