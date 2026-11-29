@@ -35,6 +35,8 @@ public final class Budget {
      * seconds, and dropped once it is well above what the battle needs.
      */
     public int autoLimit;
+    /** The link is filling up (see LinkWatch): the limit isn't raised meanwhile, though updates get through. */
+    public volatile boolean holding;
     static final int AUTO_MIN = 6 * 1024;
     private float needEma = Float.NaN;
     private long offeredNanos, cleanSince;
@@ -72,6 +74,7 @@ public final class Budget {
     public void clean() {
         if (autoLimit <= 0) return;
         long now = System.nanoTime();
+        if (holding) { cleanSince = now; return; }
         if (now - cleanSince < 5000000000L) return;
         cleanSince = now;
         autoLimit = (int) (autoLimit * 1.25f);

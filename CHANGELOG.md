@@ -13,6 +13,14 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
   - **Jitter buffer** (if on): it followed a change in the link's delay at 3% of the time passing, so after a
     second's change, others' ships were shown ahead of what had arrived (guessed on, pulled back each update) or a
     second behind, for half a minute. Now closed in a second or so, at once if over 0.6 s (written to the log).
+  - **The host now sees a link filling up before it's seconds deep.** It only noticed one once its own queue
+    stalled, but Windows and the VPN (Radmin, Hamachi) hold a lot first, so when fleets closed in (shots, missiles,
+    effects on top of the positions) the round trip could climb to seconds with nothing done about it. Now: a
+    player's round trip (measured every second, was every 2) a second over their usual (+120 ms or +50%, the
+    lowest of the last minute) limits their position updates a little more every 1.5 s, least important first (far
+    away, flying as expected), until it falls back; effects that only look (EMP arcs and the like from AIs, asteroids)
+    aren't sent to them meanwhile. The system's send buffer is kept to 64 KB so a full link shows up sooner. The
+    host's traffic line says when: "link filled up (round trip up to … ms, usually … ms): updates limited … times".
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

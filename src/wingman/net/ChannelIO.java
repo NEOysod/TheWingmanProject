@@ -16,6 +16,7 @@ final class ChannelIO implements RawIO {
         this.ch = ch;
         ch.configureBlocking(true);
         ch.setOption(StandardSocketOptions.TCP_NODELAY, Boolean.TRUE);
+        try { ch.setOption(StandardSocketOptions.SO_SNDBUF, RawIO.SEND_BUFFER); } catch (Exception e) { /* the system's own size (see StreamIO) */ }
         String r;
         try { r = String.valueOf(ch.getRemoteAddress()); } catch (IOException e) { r = "?"; }
         remote = r;

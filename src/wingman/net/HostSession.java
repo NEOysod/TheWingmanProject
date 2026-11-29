@@ -99,6 +99,8 @@ public final class HostSession {
         public final InputBuffer buffer = new InputBuffer();
         /** This player's share of the bandwidth limit, if one is set (see Budget). */
         public final Budget budget = new Budget();
+        /** Whether this player's link is filling up, from its round trip (see LinkWatch). */
+        public final LinkWatch watch = new LinkWatch();
         /** The player has seen our answer come back by UDP. */
         boolean udpReady;
         /** Updates go to this player by UDP right now, and it sends its controls the same way. */
@@ -417,6 +419,11 @@ public final class HostSession {
             sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": ").append(p.udp ? "UDP" : p.udpReady ? "TCP (UDP works but is resting)" : "TCP")
               .append(", ").append(p.updatesByUdp).append(" by UDP, ").append(p.updatesByTcp).append(" by TCP, ").append(p.keysSent)
               .append(" in full, fell back ").append(p.udpFallbacks).append(" times");
+            if (p.watch.chokes > 0) {
+                sb.append("; link filled up (round trip up to ").append(p.watch.worstMs).append(" ms, usually ").append(p.watch.usualMs)
+                  .append(" ms): updates limited ").append(p.watch.chokes).append(" times").append(p.watch.bloated ? ", still filling" : "");
+                p.watch.chokes = 0; p.watch.worstMs = 0;
+            }
             if (p.budget.limited()) {
                 sb.append("; limit ").append(p.budget.limit() / 1024).append(" KB/s").append(Budget.bytesPerSecond > 0 ? "" : " (own, link backed up)").append(": ").append(p.budget.cut).append(" updates cut down, ")
                   .append(p.budget.leftOut).append(" states left out");
@@ -708,9 +715,16 @@ public final class HostSession {
     /** Returns false if any player's link was too backed up to take it. */
     public boolean broadcastDroppable(byte type, byte[] data) {
         boolean all = true;
-        for (Player p : players) if (!p.needsSync && !p.conn.sendDroppable(type, data)) all = false;
+        boolean looks = type == Msg.VISUALS || type == Msg.ASTEROIDS; // only for the eye: left out while a link fills up
+        for (Player p : players) {
+            if (p.needsSync) continue;
+            if (looks && p.watch.bloated) { leftForLink++; continue; }
+            if (!p.conn.sendDroppable(type, data)) all = false;
+        }
         return all;
     }
+    /** Updates limited for a link filling up, and effects left out for one (for the log). */
+    public int fills, leftForLink;
 
     /** Everyone's next position update is to be one in full. */
     public void needKeyAll() { for (Player p : players) p.needKey = true; }
@@ -742,6 +756,9 @@ public final class HostSession {
         for (Player p : players) {
             if (p.needsSync) { p.needKey = true; continue; }
             if (p.encoder == null) p.needKey = true; // (a packer is given at the update in full, below)
+            // A link filling up (its round trip climbing) is limited before it backs up here: see LinkWatch.
+            if (p.watch.sample(now, p.conn.rttMs())) { p.budget.choked(); fills++; }
+            p.budget.holding = p.watch.bloated;
             // Which road? UDP once the player has seen our answer come back that way, for as long as its
             // acknowledgements keep arriving. (A gap in our own sending is not the player's silence.)
             if (now - p.lastUpdateAt > 500) p.ackAt = now;

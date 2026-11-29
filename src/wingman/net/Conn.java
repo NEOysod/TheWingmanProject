@@ -287,13 +287,13 @@ public final class Conn {
     private volatile boolean measuring;
     private volatile long echoSentAt, echoBackAt;
     private volatile int rtt = -1, worst = -1;
-    private final int[] recent = new int[5]; // the last few round trips (10 s), for spikes
+    private final int[] recent = new int[10]; // the last few round trips (10 s), for spikes
     private int recentAt;
 
     /** Start measuring the round trip to the other side (after the hello: a stranger is never echoed to). */
     public void measureLatency() { measuring = true; }
 
-    private boolean echoDue() { return measuring && System.currentTimeMillis() - echoSentAt >= 2000; }
+    private boolean echoDue() { return measuring && System.currentTimeMillis() - echoSentAt >= 1000; } // (once a second: how a filling link is seen, LinkWatch)
 
     private Packet echo() {
         long now = System.currentTimeMillis();

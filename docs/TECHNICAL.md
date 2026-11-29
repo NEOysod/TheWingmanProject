@@ -323,6 +323,11 @@ Per missile: id, position, velocity, facing, turn rate, flags (fizzling), flight
   update is in full; from then their updates are trimmed by priority (5.4), what matters least to them waiting.
   The limit rises by a quarter every 5 clean seconds and is dropped once it is 1.5x what the battle needs. (0.9.3
   dropped everyone's rate to two thirds instead.) The old rate drop remains only for the old format.
+  "Backs up" is also told before our queue stalls (`LinkWatch`): the system's and a VPN's buffers take seconds of
+  data first, so the round trip (TCP echo, every 1 s) is watched. Over the usual (lowest of the last minute) by
+  max(120 ms, half the usual) for a second: `choked` every 1.5 s until within half that margin, the limit not
+  raised meanwhile (`Budget.holding`), and `VISUALS` and `ASTEROIDS` not sent to that player. Sockets ask for a
+  64 KB send buffer (`RawIO.SEND_BUFFER`) so a full link reaches our own queue sooner.
 
 ### 5.3 The compact form (`SnapshotCodec`)
 
