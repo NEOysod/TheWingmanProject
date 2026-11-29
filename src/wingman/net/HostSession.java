@@ -757,7 +757,10 @@ public final class HostSession {
             if (p.needsSync) { p.needKey = true; continue; }
             if (p.encoder == null) p.needKey = true; // (a packer is given at the update in full, below)
             // A link filling up (its round trip climbing) is limited before it backs up here: see LinkWatch.
-            if (p.watch.sample(now, p.conn.rttMs())) { p.budget.choked(); fills++; }
+            boolean choke = p.watch.sample(now, p.conn.rttMs());
+            if (p.watch.fillingNow()) p.budget.filling(); // (before the limit is cut: what to win back after)
+            if (choke) { p.budget.choked(); fills++; }
+            if (p.watch.drainedNow()) p.budget.drained(System.nanoTime());
             p.budget.holding = p.watch.bloated;
             // Which road? UDP once the player has seen our answer come back that way, for as long as its
             // acknowledgements keep arriving. (A gap in our own sending is not the player's silence.)

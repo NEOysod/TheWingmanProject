@@ -26,6 +26,12 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     over once the battle ran on). Now, while the host's pause lasts, every copy glides onto where the host has it
     in a quarter of a second, and the battle starts again from exactly the host's. Your own ship keeps its place
     (it is a moment ahead of the host's, as it will be again when both run on).
+  - **Back to full updates within seconds after a spike.** Once a filling link drained, the host won the limit
+    back the slow way (a quarter more every 5 s), and while it drained it kept cutting (every 1.5 s, though the
+    queue was already emptying): a spike of a few seconds left a player on the smallest updates there are for most
+    of a minute after, things far off carried on by guess and pulled straight with each update (jumpy ships and
+    missiles). Now it cuts again only while the round trip isn't coming down, and once drained the limit from
+    before is back within a few seconds (half as much again each second).
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

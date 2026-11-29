@@ -37,6 +37,14 @@ public final class Budget {
     public int autoLimit;
     /** The link is filling up (see LinkWatch): the limit isn't raised meanwhile, though updates get through. */
     public volatile boolean holding;
+    /**
+     * After a link filled up and drained again (LinkWatch): the limit it had before (0: none), won back quickly,
+     * half as much again each second, instead of a quarter every five seconds; -1: none to win back. Until 0.9.4
+     * only the slow way, so after a spike of a few seconds a player got cut-down updates (things far off carried on
+     * by guess, pulled straight with each update) for most of a minute after the link was well again.
+     */
+    private int restoreTo = -1;
+    private boolean recovering;
     static final int AUTO_MIN = 6 * 1024;
     private float needEma = Float.NaN;
     private long offeredNanos, cleanSince;
@@ -64,6 +72,7 @@ public final class Budget {
 
     /** This player's link was too backed up to take an update: limit it to a bit under what it was managing. */
     public void choked() {
+        recovering = false;
         float need = Float.isNaN(needEma) ? 30 * 1024 : needEma;
         float from = autoLimit > 0 ? Math.min(autoLimit, need) : need;
         autoLimit = Math.max(AUTO_MIN, (int) (from * 0.7f));
@@ -71,10 +80,30 @@ public final class Budget {
     }
 
     /** An update went through: after five clean seconds, allow more again (or drop the limit once it is not needed). */
-    public void clean() {
-        if (autoLimit <= 0) return;
-        long now = System.nanoTime();
+    public void clean() { clean(System.nanoTime()); }
+
+    /** The link began filling up (LinkWatch): the limit in force now is the one to win back once it has drained. */
+    public void filling() { if (restoreTo < 0) restoreTo = autoLimit; recovering = false; }
+
+    /** The link drained again (LinkWatch): win the old limit back quickly (see restoreTo). */
+    public void drained(long now) { if (restoreTo >= 0) { recovering = true; cleanSince = now; } }
+
+    /** As clean(), at the given time (for tests). */
+    public void clean(long now) {
+        if (autoLimit <= 0) { restoreTo = -1; recovering = false; return; }
         if (holding) { cleanSince = now; return; }
+        if (recovering) {
+            if (now - cleanSince < 1000000000L) return;
+            cleanSince = now;
+            autoLimit = (int) (autoLimit * 1.5f);
+            boolean none = restoreTo == 0 && !Float.isNaN(needEma) && autoLimit > needEma * 1.2f;
+            if (none || (restoreTo > 0 && autoLimit >= restoreTo)) {
+                autoLimit = none ? 0 : restoreTo;
+                restoreTo = -1;
+                recovering = false;
+            }
+            return;
+        }
         if (now - cleanSince < 5000000000L) return;
         cleanSince = now;
         autoLimit = (int) (autoLimit * 1.25f);

@@ -9,8 +9,9 @@ package wingman.net;
  *
  * The usual round trip is the lowest of the last minute. Over it by more than a margin (120 ms, or half the usual,
  * whichever is more) for a second: the link is filling ("bloated"), and the player's updates are limited a little
- * further (Budget.choked) every 1.5 s until the round trip falls back within half the margin. While bloated, the
- * limit isn't raised again, and effects that only look (VISUALS, asteroids) aren't sent to that player.
+ * further (Budget.choked), again every 1.5 s while the round trip isn't coming down, until it falls back within
+ * half the margin. While bloated, the limit isn't raised again, and effects that only look (VISUALS, asteroids)
+ * aren't sent to that player; once drained, the limit from before is won back within a few seconds.
  */
 public final class LinkWatch {
     static final long SAMPLE_MS = 500, WINDOW_MS = 60000, SUSTAIN_MS = 1000, CHOKE_EVERY_MS = 1500;
@@ -18,11 +19,18 @@ public final class LinkWatch {
     private final int[] samples = new int[(int) (WINDOW_MS / SAMPLE_MS)];
     private int next, count;
     private long sampledAt, overSince, chokedAt;
+    private int chokedRtt;
     /** The link is filling up right now. */
     public volatile boolean bloated;
     /** Times the limit was tightened for it, and the worst round trip seen meanwhile (ms), for the log. */
     public int chokes, worstMs;
     public int usualMs = -1;
+
+    /** True when the link has just drained (bloated → not), once. */
+    public boolean drainedNow() { boolean d = wasBloated && !bloated; wasBloated = bloated; return d; }
+    /** True when the link has just begun filling (not → bloated), once (call drainedNow first). */
+    public boolean fillingNow() { boolean f = bloated && !sawFilling; sawFilling = bloated; return f; }
+    private boolean wasBloated, sawFilling;
 
     /** Called often; returns true when the player's updates should be limited further now. */
     public boolean sample(long now, int rttMs) {
@@ -39,10 +47,16 @@ public final class LinkWatch {
         if (rttMs > base + margin) {
             if (overSince == 0) overSince = now;
             if (now - overSince < SUSTAIN_MS) return false;
+            boolean first = !bloated;
             bloated = true;
             worstMs = Math.max(worstMs, rttMs);
             if (now - chokedAt < CHOKE_EVERY_MS) return false;
+            // Once limited, again only while the round trip isn't coming down: what is queued takes a while to
+            // drain even once less is sent, and limiting on through that (as at first) cut a player down to the
+            // least there is after a spike of a few seconds.
+            if (!first && rttMs < chokedRtt * 0.85f) return false;
             chokedAt = now;
+            chokedRtt = rttMs;
             chokes++;
             return true;
         }
