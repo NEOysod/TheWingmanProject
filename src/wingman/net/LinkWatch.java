@@ -32,8 +32,16 @@ public final class LinkWatch {
     public boolean fillingNow() { boolean f = bloated && !sawFilling; sawFilling = bloated; return f; }
     private boolean wasBloated, sawFilling;
 
+    /**
+     * The host's own battle is running slow (its PC can't keep up: set from WingmanHostPlugin.tellPace). Its round
+     * trips then rise with its busy CPU, not with any link, and cutting players' updates only made it worse: while
+     * so, nothing is judged and no limit is held.
+     */
+    public static volatile boolean hostSlow;
+
     /** Called often; returns true when the player's updates should be limited further now. */
     public boolean sample(long now, int rttMs) {
+        if (hostSlow) { bloated = false; overSince = 0; return false; }
         if (rttMs < 0 || now - sampledAt < SAMPLE_MS) return false;
         sampledAt = now;
         samples[next] = rttMs;

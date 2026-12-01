@@ -141,6 +141,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         float rate = (gameClock - paceGame) / ((now - paceWall) / 1e9f);
         paceWall = now;
         paceGame = gameClock;
+        // well under its speed setting: this PC is what's slow (see LinkWatch.hostSlow)
+        float mult = engine.getTimeMult() == null ? 1f : engine.getTimeMult().getModifiedValue();
+        wingman.net.LinkWatch.hostSlow = rate < 0.85f * Math.max(0.1f, mult);
         if (session == null || session.getPlayers().isEmpty() || !(rate > 0.01f && rate < 20f)) return;
         Msg.W w = new Msg.W();
         try { w.out.writeFloat(rate); } catch (java.io.IOException e) { return; }
