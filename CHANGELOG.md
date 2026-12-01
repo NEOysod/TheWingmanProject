@@ -13,43 +13,11 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
   - **Jitter buffer** (if on): it followed a change in the link's delay at 3% of the time passing, so after a
     second's change, others' ships were shown ahead of what had arrived (guessed on, pulled back each update) or a
     second behind, for half a minute. Now closed in a second or so, at once if over 0.6 s (written to the log).
-  - **The host now sees a link filling up before it's seconds deep.** It only noticed one once its own queue
-    stalled, but Windows and the VPN (Radmin, Hamachi) hold a lot first, so when fleets closed in (shots, missiles,
-    effects on top of the positions) the round trip could climb to seconds with nothing done about it. Now: a
-    player's round trip (measured every second, was every 2) a second over their usual (+120 ms or +50%, the
-    lowest of the last minute) limits their position updates a little more every 1.5 s, least important first (far
-    away, flying as expected), until it falls back; effects that only look (EMP arcs and the like from AIs, asteroids)
-    aren't sent to them meanwhile. The system's send buffer is kept to 64 KB so a full link shows up sooner. The
-    host's traffic line says when: "link filled up (round trip up to … ms, usually … ms): updates limited … times".
-  - **No more jumps when the host pauses.** The host pauses a moment before a joiner hears of it, so everything
-    on the joiner's screen ran on a little and then jumped back (or, within its tolerance, stayed off and drifted
-    over once the battle ran on). Now, while the host's pause lasts, every copy glides onto where the host has it
-    in a quarter of a second, and the battle starts again from exactly the host's. Your own ship keeps its place
-    (it is a moment ahead of the host's, as it will be again when both run on).
-  - **Back to full updates within seconds after a spike.** Once a filling link drained, the host won the limit
-    back the slow way (a quarter more every 5 s), and while it drained it kept cutting (every 1.5 s, though the
-    queue was already emptying): a spike of a few seconds left a player on the smallest updates there are for most
-    of a minute after, things far off carried on by guess and pulled straight with each update (jumpy ships and
-    missiles). Now it cuts again only while the round trip isn't coming down, and once drained the limit from
-    before is back within a few seconds (half as much again each second).
-  - **A host PC that can't keep up isn't taken for a filling link.** When the host's battle ran well under its
-    speed (its CPU flat out), its round trips rose too, and players' updates were cut as if their links were full,
-    leaving them on the smallest updates for the whole fight. While the host's battle runs under 85% of its speed,
-    links aren't judged.
-  - **Steadier pace behind a busy host.** A host whose battle runs slow (a big fight) doesn't run evenly slow: its
-    pace swings from one half second to the next. A joiner followed each swing most of the way, so its battle
-    went 69% → 110% → 88% within seconds and its own ship slid off the host's and was pulled back, to and fro. The
-    host's figure is now smoothed over about two seconds and followed a third of the way at a time.
-  - **Jitter buffer goes up to 0.45 s (was 0.25 s)** when updates come very unevenly (a busy host, an uneven
-    link): at 0.25 s it still lacked the next update half the time there, and others' ships were guessed on and
-    pulled straight over and over. On an even link it stays as short as before.
-  - **A player no longer stays on the smallest updates for a whole battle.** Joiners' logs showed position updates
-    pinned at 6 KB/s (the lowest limit there is) fight after fight, while 20-45 KB/s was normal before: others'
-    ships carried on by guess and pulled straight hundreds of times a minute ("tweaking"). Once a link was taken for
-    filling up, it counted as filling until the round trip fell within half the margin, and a busy host's round
-    trips can hover above that all battle, so the limit was never raised. Now it is over once back under the margin
-    for 2 s. The lowest limit is 16 KB/s (was 6), and the 64 KB send buffer is gone again (Windows sizes it). The
-    host's log now says, every two minutes, whose updates are limited and why ("Wingman update limits: …").
+  - **No throttling by round trip.** A version of this build cut a player's updates whenever their round trip
+    climbed; in play it held players at the lowest limit for whole battles (others' ships guessed on and pulled
+    straight over and over). It is off: as in 0.9.4-beta, only a link backing up in the host's own queue limits a
+    player, from no lower than 16 KB/s (was 6). The host's log says every two minutes whose updates are limited
+    ("Wingman update limits: …").
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

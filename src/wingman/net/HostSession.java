@@ -732,7 +732,7 @@ public final class HostSession {
         boolean looks = type == Msg.VISUALS || type == Msg.ASTEROIDS; // only for the eye: left out while a link fills up
         for (Player p : players) {
             if (p.needsSync) continue;
-            if (looks && p.watch.bloated) { leftForLink++; continue; }
+
             if (!p.conn.sendDroppable(type, data)) all = false;
         }
         return all;
@@ -771,11 +771,8 @@ public final class HostSession {
             if (p.needsSync) { p.needKey = true; continue; }
             if (p.encoder == null) p.needKey = true; // (a packer is given at the update in full, below)
             // A link filling up (its round trip climbing) is limited before it backs up here: see LinkWatch.
-            boolean choke = p.watch.sample(now, p.conn.rttMs());
-            if (p.watch.fillingNow()) p.budget.filling(); // (before the limit is cut: what to win back after)
-            if (choke) { p.budget.choked(); fills++; }
-            if (p.watch.drainedNow()) p.budget.drained(System.nanoTime());
-            p.budget.holding = p.watch.bloated;
+            // (LinkWatch, which limited a player's updates when their round trip climbed, is off: in play it held
+            // players at the lowest limit for whole battles. Only a link backing up in our own queue limits now.)
             // Which road? UDP once the player has seen our answer come back that way, for as long as its
             // acknowledgements keep arriving. (A gap in our own sending is not the player's silence.)
             if (now - p.lastUpdateAt > 500) p.ackAt = now;
