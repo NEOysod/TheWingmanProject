@@ -45,7 +45,7 @@ public final class Budget {
      */
     private int restoreTo = -1;
     private boolean recovering;
-    static final int AUTO_MIN = 6 * 1024;
+    static final int AUTO_MIN = 16 * 1024; // (6 KB/s until 0.9.4: far too little for a big fight; everything but a few things guessed)
     private float needEma = Float.NaN;
     private long offeredNanos, cleanSince;
 

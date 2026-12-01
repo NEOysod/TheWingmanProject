@@ -43,6 +43,13 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
   - **Jitter buffer goes up to 0.45 s (was 0.25 s)** when updates come very unevenly (a busy host, an uneven
     link): at 0.25 s it still lacked the next update half the time there, and others' ships were guessed on and
     pulled straight over and over. On an even link it stays as short as before.
+  - **A player no longer stays on the smallest updates for a whole battle.** Joiners' logs showed position updates
+    pinned at 6 KB/s (the lowest limit there is) fight after fight, while 20-45 KB/s was normal before: others'
+    ships carried on by guess and pulled straight hundreds of times a minute ("tweaking"). Once a link was taken for
+    filling up, it counted as filling until the round trip fell within half the margin, and a busy host's round
+    trips can hover above that all battle, so the limit was never raised. Now it is over once back under the margin
+    for 2 s. The lowest limit is 16 KB/s (was 6), and the 64 KB send buffer is gone again (Windows sizes it). The
+    host's log now says, every two minutes, whose updates are limited and why ("Wingman update limits: …").
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

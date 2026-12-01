@@ -20,6 +20,7 @@ public final class LinkWatch {
     private int next, count;
     private long sampledAt, overSince, chokedAt;
     private int chokedRtt;
+    private long underSince;
     /** The link is filling up right now. */
     public volatile boolean bloated;
     /** Times the limit was tightened for it, and the worst round trip seen meanwhile (ms), for the log. */
@@ -69,7 +70,11 @@ public final class LinkWatch {
             return true;
         }
         overSince = 0;
-        if (rttMs <= base + margin / 2) bloated = false;
+        // Back under the margin: not filling once it has stayed so for 2 s. (Until 0.9.4: once within half the
+        // margin. A busy host's round trips can hover between the two for a whole battle, and the player's limit
+        // was held at its lowest all that time: others' ships carried on by guess and pulled straight, over and over.)
+        if (rttMs <= base + margin / 2) { bloated = false; underSince = 0; }
+        else if (bloated) { if (underSince == 0) underSince = now; else if (now - underSince >= 2000) { bloated = false; underSince = 0; } }
         return false;
     }
 }

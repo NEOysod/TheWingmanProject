@@ -16,9 +16,6 @@ final class StreamIO implements RawIO {
     StreamIO(Socket s) throws IOException {
         socket = s;
         s.setTcpNoDelay(true);
-        // A small send buffer: what doesn't fit waits in our own queue, where a backed-up link is seen (Conn
-        // .sendDroppable) and updates are left out, instead of in the system's, where it only adds to the delay.
-        try { s.setSendBufferSize(RawIO.SEND_BUFFER); } catch (Exception e) { /* the system's own size */ }
         s.setKeepAlive(true);
         in = s.getInputStream();
         out = s.getOutputStream();

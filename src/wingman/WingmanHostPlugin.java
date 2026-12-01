@@ -555,6 +555,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                         + " ships, " + fighters + " fighters, " + missilesById.size() + " missiles, " + rate + " of " + cfg.snapshotRate
                         + " updates/s, " + pc[2] + " ship/missile states left out as guessed right so far, " + aimChanges + " point defense aims sent, "
                         + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic);
+                String limits = session.describeLimitsNow();
+                if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
                 String agent = AgentGate.report();
                 if (agent != null) Global.getLogger(WingmanHostPlugin.class).info(agent);
             }

@@ -412,6 +412,20 @@ public final class HostSession {
         return udpHost;
     }
 
+    /** Each player whose updates are limited, or whose link filled up, since the last call (null: none). */
+    public String describeLimitsNow() {
+        StringBuilder sb = new StringBuilder();
+        for (Player p : players) {
+            if (!p.budget.limited() && p.watch.chokes == 0) continue;
+            sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": ");
+            if (p.budget.limited()) sb.append(p.budget.limit() / 1024).append(" KB/s").append(Budget.bytesPerSecond > 0 ? " (host setting)" : " (own)")
+                    .append(p.watch.bloated ? ", link filling" : "");
+            else sb.append("no limit now");
+            if (p.watch.chokes > 0) sb.append(", link filled up (round trip up to ").append(p.watch.worstMs).append(" ms, usually ").append(p.watch.usualMs).append(" ms)");
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
     /** How updates are reaching each player, for the log. */
     public String describeUpdates() {
         StringBuilder sb = new StringBuilder();
