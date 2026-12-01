@@ -77,7 +77,7 @@ public final class WingmanConfig {
     /** Joiner: how far apart in time (milliseconds) this PC's hit and the host's may be and still be the same hit. */
     public int matchWindowMs = 100;
     /** Host: enemies nobody on the players' side can see are only reported now and then. */
-    public boolean trimUnseen = true;
+    public boolean trimUnseen = false; // (on until 0.9.4: unseen enemies jumped as they came into view)
     /** Keep each joiner copy's ship stats (speed, turn rate, ranges, rate of fire...) equal to the real ship's. */
     public boolean syncStats = true;
     /** Copy the simple values scripts keep on ships (flags, counters, short text) from the host's ships to the joiner's. */

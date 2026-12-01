@@ -23,6 +23,8 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     pulled straight over and over. Now an update that can't go out at once is simply skipped and the next one
     goes. The host's bandwidth setting still applies if set (off by default). A busy fight is about 30-50 KB/s per
     player, well within what Radmin carries.
+  - **"Send unseen enemies less often" is off by default.** Enemies nobody can see were sent once a second, so
+    they jumped as they came into view in busy fights. Turn it back on only to save bandwidth.
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to
