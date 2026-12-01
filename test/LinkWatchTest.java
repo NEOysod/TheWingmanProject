@@ -58,7 +58,7 @@ public class LinkWatchTest {
         secs = 0;
         long at2 = System.nanoTime();
         while (slowWay.autoLimit > 0 && secs < 120) { secs++; slowWay.clean(at2 += ns); }
-        check(secs > 30 && secs < 120, "a limit from our own queue backing up (no LinkWatch) still eases off the old slow way (" + secs + " s)");
+        check(secs <= 10, "a limit from our own queue backing up eases off within seconds, not most of a minute (" + secs + " s)");
 
         System.out.println(failed == 0 ? "LINKWATCH PASSED (" + checks + " checks)" : "LINKWATCH FAILED (" + failed + " of " + checks + ")");
         if (failed > 0) System.exit(1);

@@ -18,6 +18,9 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     straight over and over). It is off: as in 0.9.4-beta, only a link backing up in the host's own queue limits a
     player, from no lower than 16 KB/s (was 6). The host's log says every two minutes whose updates are limited
     ("Wingman update limits: …").
+  - **A player's own update limit (their link backing up) is gentler.** It never goes under half of what the
+    battle needs, and is raised again every second (was every 5 s), so a few backed-up moments no longer leave a
+    player on cut-down updates for the rest of a fight.
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

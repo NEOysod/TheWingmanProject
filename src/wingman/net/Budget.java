@@ -75,7 +75,9 @@ public final class Budget {
         recovering = false;
         float need = Float.isNaN(needEma) ? 30 * 1024 : needEma;
         float from = autoLimit > 0 ? Math.min(autoLimit, need) : need;
-        autoLimit = Math.max(AUTO_MIN, (int) (from * 0.7f));
+        // never under half of what the battle needs: below that most things are guessed on and pulled straight,
+        // which looks worse than the odd skipped update
+        autoLimit = Math.max(Math.max(AUTO_MIN, (int) (need * 0.5f)), (int) (from * 0.7f));
         cleanSince = System.nanoTime();
     }
 
@@ -104,7 +106,7 @@ public final class Budget {
             }
             return;
         }
-        if (now - cleanSince < 5000000000L) return;
+        if (now - cleanSince < 1000000000L) return; // (every 5 s until 0.9.4: stuck low for most of a fight)
         cleanSince = now;
         autoLimit = (int) (autoLimit * 1.25f);
         if (!Float.isNaN(needEma) && autoLimit > needEma * 1.5f) autoLimit = 0;
