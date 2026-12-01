@@ -45,6 +45,8 @@ public final class Budget {
      */
     private int restoreTo = -1;
     private boolean recovering;
+    /** Whether a backed-up link sets a player's own limit (see choked): off. */
+    static boolean AUTO = false;
     static final int AUTO_MIN = 16 * 1024; // (6 KB/s until 0.9.4: far too little for a big fight; everything but a few things guessed)
     private float needEma = Float.NaN;
     private long offeredNanos, cleanSince;
@@ -72,6 +74,10 @@ public final class Budget {
 
     /** This player's link was too backed up to take an update: limit it to a bit under what it was managing. */
     public void choked() {
+        // Off: a limit of its own on a player whose link backs up held players on cut-down updates in play (others'
+        // ships guessed on and pulled straight). A backed-up update is now just skipped (Conn.sendDroppable), the
+        // next one goes; the host's bandwidth setting (Budget.bytesPerSecond) still applies if set.
+        if (!AUTO) return;
         recovering = false;
         float need = Float.isNaN(needEma) ? 30 * 1024 : needEma;
         float from = autoLimit > 0 ? Math.min(autoLimit, need) : need;
