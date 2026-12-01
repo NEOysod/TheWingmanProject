@@ -36,6 +36,10 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     speed (its CPU flat out), its round trips rose too, and players' updates were cut as if their links were full,
     leaving them on the smallest updates for the whole fight. While the host's battle runs under 85% of its speed,
     links aren't judged.
+  - **Steadier pace behind a busy host.** A host whose battle runs slow (a big fight) doesn't run evenly slow: its
+    pace swings from one half second to the next. A joiner followed each swing most of the way, so its battle
+    went 69% → 110% → 88% within seconds and its own ship slid off the host's and was pulled back, to and fro. The
+    host's figure is now smoothed over about two seconds and followed a third of the way at a time.
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

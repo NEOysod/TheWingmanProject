@@ -1589,7 +1589,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 break;
             case Msg.PACE: {
                 float r = Msg.reader(p.data).readFloat();
-                if (r > 0.01f && r < 20f) { hostRate = r; hostRateWall = System.nanoTime(); }
+                // smoothed over about two seconds: a busy host's pace swings from one half second to the next, and
+                // following each swing (as at first) slowed and sped our battle by turns, our ship pulled to and fro
+                if (r > 0.01f && r < 20f) { hostRate = hostRateWall == 0L ? r : hostRate + (r - hostRate) * 0.35f; hostRateWall = System.nanoTime(); }
                 break;
             }
             case Msg.VISUALS:
@@ -5097,7 +5099,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (weRan < 0.05f || hostRan < 0.02f) return;
             float ratio = hostRan / weRan;                 // below 1: the host's battle is running slower than ours
             if (Math.abs(ratio - 1f) < 0.03f) return;      // near enough; don't fidget
-            pace = Math.max(0.25f, Math.min(1.1f, pace * (1f + (ratio - 1f) * 0.7f)));
+            // Told: moved a third of the way (the host's figure is smoothed and a moment old; 70% overshot, 69% to
+            // 110% and back within seconds). Judged from arrivals: as ever.
+            pace = Math.max(0.25f, Math.min(1.1f, pace * (1f + (ratio - 1f) * (told ? 0.35f : 0.7f))));
             if (Math.abs(pace - loggedPace) > 0.1f) {
                 loggedPace = pace;
                 Dbg.info(WingmanClientPlugin.class, "Wingman pace: this battle is now run at " + Math.round(pace * 100f) + "% speed to keep time with the host's ("
