@@ -40,6 +40,9 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
     pace swings from one half second to the next. A joiner followed each swing most of the way, so its battle
     went 69% → 110% → 88% within seconds and its own ship slid off the host's and was pulled back, to and fro. The
     host's figure is now smoothed over about two seconds and followed a third of the way at a time.
+  - **Jitter buffer goes up to 0.45 s (was 0.25 s)** when updates come very unevenly (a busy host, an uneven
+    link): at 0.25 s it still lacked the next update half the time there, and others' ships were guessed on and
+    pulled straight over and over. On an even link it stays as short as before.
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
     The wait now grows with the round trip (up to 3 s), as do the waits before your charges and cooldown are set to

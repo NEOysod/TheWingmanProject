@@ -26,8 +26,12 @@ package wingman.net;
 public final class Smoother {
     private Smoother() {}
 
-    /** Most delay the jitter buffer adds, seconds. */
-    public static final float MAX_DELAY = 0.25f;
+    /**
+     * Most delay the jitter buffer adds, seconds. 0.25 until 0.9.4: behind a busy host or an uneven link (updates
+     * 45 ms late on average) it sat at that and still had the next update only half the time, so others' ships
+     * were guessed on and pulled straight over and over. It only grows that far when updates come that unevenly.
+     */
+    public static final float MAX_DELAY = 0.45f;
     /** An offset bigger than this is not faded but dropped (the ship is put straight on the model). */
     public static final float SNAP = 500f;
 
