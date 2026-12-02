@@ -57,6 +57,9 @@ final class RefitScreen {
    private int rowScroll;
    private int cardScroll;
    private boolean typingNote;
+   /** Typing the ship's new name (in the NOTE row's panel). */
+   private boolean typingName;
+   private static final int B_NAME = 23, B_NAME_BACK = 24;
    private boolean typingSearch;
    private String search = "";
    private String tab = "";
@@ -197,6 +200,7 @@ final class RefitScreen {
       this.rowScroll = 0;
       this.cardScroll = 0;
       this.typingNote = false;
+      this.typingName = false;
       this.tab = "";
    }
 
@@ -206,6 +210,7 @@ final class RefitScreen {
       this.data = null;
       this.status = "";
       this.typingNote = false;
+      this.typingName = false;
    }
 
    void onResult(RefitResult var1) {
@@ -485,6 +490,14 @@ final class RefitScreen {
       var1.add(new RefitScreen.Row(3, ""));
       var1.add(new RefitScreen.Row(7, "HULL MODS"));
 
+      // built into the hull by its design (D-hulls' d-mods among them): not in the host's lists, which hold what the
+      // variant adds; shown so a ship's d-mods can be seen, never offered to add, take off or build in
+      for (String var8b : this.hullBuiltIns()) {
+         if (!hiddenMod(var8b) && !this.data.sMods.contains(var8b) && !this.data.permaMods.contains(var8b) && !this.data.hullmods.contains(var8b)) {
+            var1.add(new RefitScreen.Row(4, var8b));
+         }
+      }
+
       for (String var9 : this.data.sMods) {
          if (!hiddenMod(var9)) {
             var1.add(new RefitScreen.Row(4, var9));
@@ -511,7 +524,7 @@ final class RefitScreen {
       }
 
       var1.add(new RefitScreen.Row(5, ""));
-      var1.add(new RefitScreen.Row(7, "NOTE"));
+      var1.add(new RefitScreen.Row(7, this.data.shipName.isEmpty() ? "NOTE" : "NAME AND NOTE"));
       var1.add(new RefitScreen.Row(6, ""));
       return var1;
    }
@@ -916,7 +929,7 @@ final class RefitScreen {
       } else if (var1.kind == GROUPS) {
          return this.req.groups != null && this.data.groups != null && !RefitData.sameGroups(this.req.groups, this.data.groups);
       } else {
-         return var1.kind == 6 ? !this.req.note.isEmpty() : false;
+         return var1.kind == 6 ? !this.req.note.isEmpty() || this.renaming() : false;
       }
    }
 
@@ -944,7 +957,7 @@ final class RefitScreen {
    }
 
    private void toggleBuildIn(RefitScreen.Row var1) {
-      if (var1 != null && var1.kind == 4 && !this.data.sMods.contains(var1.id) && !this.data.permaMods.contains(var1.id)) {
+      if (var1 != null && var1.kind == 4 && !this.data.sMods.contains(var1.id) && !this.data.permaMods.contains(var1.id) && !this.hullBuiltIn(var1.id)) {
          if (!this.req.buildIn.remove(var1.id)) {
             if (!this.req.removeMods.contains(var1.id)) {
                this.req.buildIn.add(var1.id);
@@ -985,7 +998,10 @@ final class RefitScreen {
    private int trySend() {
       RefitPlan var1 = this.plan();
       this.saveDraft();
-      if (var1.isEmpty()) {
+      if (var1.isEmpty() && this.renaming()) {
+         this.typingName = false;
+         return 2; // a new name alone: the host takes it anywhere, no market needed
+      } else if (var1.isEmpty()) {
          this.status = "Nothing is changed yet.";
          this.statusColor = Panel.WARN;
          return 0;
@@ -1028,6 +1044,19 @@ final class RefitScreen {
       } else if (var3 && var1 == 33) {
          this.typingSearch = true;
          this.typingNote = false;
+         return 0;
+      } else if (this.typingName) {
+         if (var1 == 1 || var1 == 28 || var1 == 156) {
+            this.typingName = false;
+            this.req.shipName = RefitRequest.cleanName(this.req.shipName);
+         } else if (var1 == 14) {
+            if (!this.req.shipName.isEmpty()) {
+               this.req.shipName = this.req.shipName.substring(0, this.req.shipName.length() - 1);
+            }
+         } else if (var2 >= ' ' && var2 != 127 && this.req.shipName.length() < RefitRequest.MAX_NAME) {
+            this.req.shipName = this.req.shipName + var2;
+         }
+
          return 0;
       } else if (this.typingNote) {
          if (var1 == 1 || var1 == 28 || var1 == 156) {
@@ -1182,7 +1211,18 @@ final class RefitScreen {
                            return 0;
                         case 11:
                            this.typingNote = true;
+                           this.typingName = false;
                            this.typingSearch = false;
+                           return 0;
+                        case B_NAME:
+                           if (this.req.shipName.isEmpty()) this.req.shipName = this.data.shipName;
+                           this.typingName = true;
+                           this.typingNote = false;
+                           this.typingSearch = false;
+                           return 0;
+                        case B_NAME_BACK:
+                           this.req.shipName = "";
+                           this.typingName = false;
                            return 0;
                         case 12:
                            this.req.note = "";
@@ -1845,6 +1885,28 @@ final class RefitScreen {
       }
    }
 
+   /** The hull mods this ship's hull has built in by its design (its spec), d-mods of D-hulls among them. */
+   private List<String> hullBuiltIns() {
+      try {
+         ShipHullSpecAPI h = Global.getSettings().getHullSpec(this.data.hullId);
+         List<String> l = h.getBuiltInMods();
+         return l == null ? new ArrayList<String>() : l;
+      } catch (Throwable t) {
+         return new ArrayList<String>();
+      }
+   }
+
+   /** True if a new name for the ship is typed (one the host would take: not empty, not the one it has). */
+   private boolean renaming() {
+      return this.req != null && this.data != null && !this.data.shipName.isEmpty() && !RefitRequest.cleanName(this.req.shipName).isEmpty()
+         && !RefitRequest.cleanName(this.req.shipName).equals(this.data.shipName);
+   }
+
+   private boolean hullBuiltIn(String id) {
+      return !this.data.sMods.contains(id) && !this.data.permaMods.contains(id) && !this.data.hullmods.contains(id)
+         && !this.req.addMods.contains(id) && this.hullBuiltIns().contains(id);
+   }
+
    static boolean hiddenMod(String var0) {
       try {
          HullModSpecAPI var1 = Global.getSettings().getHullModSpec(var0);
@@ -2121,7 +2183,11 @@ final class RefitScreen {
             var12 = true;
             var9 = var3.mod(var1.id);
             Integer var14 = this.data.modCosts.get(var1.id);
-            if (this.data.sMods.contains(var1.id)) {
+            if (this.hullBuiltIn(var1.id)) {
+               boolean var15b = isDmod(var1.id);
+               var10 = var15b ? "D-mod (built into the hull)" : "Built into the hull";
+               var13 = var15b ? Panel.BAD : Panel.DIM;
+            } else if (this.data.sMods.contains(var1.id)) {
                var10 = "S-mod (built in)";
                var13 = Panel.GOOD;
             } else if (this.data.permaMods.contains(var1.id)) {
@@ -2156,6 +2222,8 @@ final class RefitScreen {
          }
          default:
             var9 = this.req.note.isEmpty() && !this.typingNote ? "Write a note to the host" : this.req.note + (this.typingNote ? "_" : "");
+            if (this.renaming()) var9 = "New name: " + RefitRequest.cleanName(this.req.shipName) + (this.req.note.isEmpty() ? "" : "  -  " + this.req.note);
+            else if (!this.data.shipName.isEmpty() && this.req.note.isEmpty() && !this.typingNote) var9 = "Rename the ship, or write a note to the host";
             var10 = "Click, then type";
             var13 = this.req.note.isEmpty() ? Panel.DIM : Panel.TEXT;
       }
@@ -2306,7 +2374,11 @@ final class RefitScreen {
 
                this.ui.text(var27, var8, Panel.DIM, var4 + 74.0F, var20, var6 - 74.0F);
                var20 -= 76.0F;
-               if (this.data.sMods.contains(var1.id)) {
+               if (this.hullBuiltIn(var1.id)) {
+                  Style.callout(isDmod(var1.id) ? "A D-mod built into this hull: it stays." : "Built into this hull by its design: it stays.",
+                     isDmod(var1.id) ? Panel.BAD : Panel.DIM, var4, var20, var6);
+                  return;
+               } else if (this.data.sMods.contains(var1.id)) {
                   this.ui.text("Built in (an S-mod): it stays.", var8, Panel.TEXT, var4, var20, var6);
                   return;
                } else {
@@ -2362,7 +2434,25 @@ final class RefitScreen {
                this.tabsAndCards(var1, var3, var4, var19, var6, var7);
                return;
             default:
-               float var9 = Style.section("Note to the host", var4, var5, var6) - 6.0F;
+               float var9 = var5;
+               if (!this.data.shipName.isEmpty()) { // the ship's name: changed as its refit is (an older host sends none)
+                  var9 = Style.section("Ship name", var4, var9, var6) - 6.0F;
+                  boolean on = LobbyScreen.inside(var4, var9 - 34.0F, var6, 34.0F);
+                  String shown = this.typingName || !this.req.shipName.isEmpty() ? this.req.shipName : this.data.shipName;
+                  LobbyScreen.fill(var4, var9 - 34.0F, var6, 34.0F, this.typingName ? TILE_MARKED : (on ? TILE_OVER : TILE));
+                  LobbyScreen.outline(var4, var9 - 34.0F, var6, 34.0F, this.typingName ? CYAN : LobbyScreen.LINE);
+                  this.ui.text(shown + (this.typingName ? "_" : ""), var8, this.renaming() ? Panel.WARN : Panel.TEXT, var4 + 8.0F, var9 - 8.0F, var6 - 16.0F);
+                  this.hits.add(new RefitScreen.Hit(var4, var9 - 34.0F, var6, 34.0F, 4, B_NAME, ""));
+                  var9 -= 42.0F;
+                  if (this.renaming()) {
+                     this.ui.text("Was " + this.data.shipName + ". Sent with the refit, or on its own with SEND (no market needed).", var8, Panel.DIM, var4, var9, var6);
+                     var9 -= 22.0F;
+                     this.button(var4, var9 - 30.0F, 110.0F, 30.0F, "KEEP OLD", Panel.WARN, true, B_NAME_BACK);
+                     var9 -= 40.0F;
+                  }
+                  var9 -= 6.0F;
+               }
+               var9 = Style.section("Note to the host", var4, var9, var6) - 6.0F;
                boolean var10 = LobbyScreen.inside(var4, var9 - 60.0F, var6, 60.0F);
                LobbyScreen.fill(var4, var9 - 60.0F, var6, 60.0F, this.typingNote ? TILE_MARKED : (var10 ? TILE_OVER : TILE));
                LobbyScreen.outline(var4, var9 - 60.0F, var6, 60.0F, this.typingNote ? CYAN : LobbyScreen.LINE);

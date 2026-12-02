@@ -279,6 +279,7 @@ final class FriendRefit {
         ShipVariantAPI v = m.getVariant();
         d.market = market == null ? "" : market.getName() == null || market.getName().isEmpty() ? "this market" : market.getName();
         d.memberId = m.getId();
+        try { d.shipName = m.getShipName() == null ? "" : m.getShipName(); } catch (Throwable t) { /* none */ }
         d.hullId = m.getHullId() == null ? "" : m.getHullId();
         d.hullSize = String.valueOf(m.getHullSpec().getHullSize());
         try { d.opMax = m.getHullSpec().getOrdnancePoints(stats); } catch (Throwable t) { d.opMax = m.getHullSpec().getOrdnancePoints(null); }
@@ -733,6 +734,14 @@ final class FriendRefit {
         FleetMemberAPI m = member(r.memberId);
         pd.ship = CampaignLobby.label(m);
         check(pd, m);
+        if (pd.plan.isEmpty() && renames(pd)) { // a new name and nothing else: no market needed
+            boolean again = pending.remove(p.id) != null;
+            if (p.trustedRefits) { rename(pd); return; }
+            pending.put(p.id, pd);
+            send(p, new RefitResult(RefitResult.RECEIVED, "The host has your new name for " + pd.ship + (again ? " (it replaces what you sent before)" : "") + " and will accept or deny it."));
+            CampaignLobby.say("Co-op: " + p.name + " wants to rename " + pd.ship + " to " + r.shipName + ". " + Keys.name("friendRefits") + " to look at it.");
+            return;
+        }
         if (pd.plan.isEmpty()) {
             Global.getLogger(FriendRefit.class).info("Wingman: refit from " + p.name + " refused: it changes nothing");
             send(p, new RefitResult(RefitResult.REFUSED, "Nothing changes in that refit."));
@@ -929,7 +938,35 @@ final class FriendRefit {
      * The host accepts a request: checked once more, then done as the game's refit and market screens would do it.
      * Returns null when done, else what stopped it (the joiner is told too).
      */
+    /** True if the request gives the ship a name it doesn't have. */
+    static boolean renames(Pending pd) {
+        if (pd.request.shipName.isEmpty()) return false;
+        FleetMemberAPI m = member(pd.request.memberId);
+        return m != null && !pd.request.shipName.equals(m.getShipName());
+    }
+
+    /** The request's new name put on its ship (allowed as its refit is), the player told; null if done, else why not. */
+    static String rename(Pending pd) {
+        WingmanConfig cfg = WingmanConfig.load();
+        String why = refusal(pd.player, pd.request.memberId, cfg);
+        FleetMemberAPI m = member(pd.request.memberId);
+        if (why == null && m == null) why = "that ship is no longer in the fleet";
+        if (why != null) {
+            pending.remove(pd.player.id);
+            send(pd.player, new RefitResult(RefitResult.REFUSED, "Can't rename: " + why + "."));
+            return why;
+        }
+        String old = m.getShipName();
+        m.setShipName(pd.request.shipName);
+        pending.remove(pd.player.id);
+        Global.getLogger(FriendRefit.class).info("Wingman: " + pd.player.name + " renamed " + old + " to " + pd.request.shipName);
+        CampaignLobby.say("Co-op: " + pd.player.name + " renamed " + old + " to " + pd.request.shipName + ".");
+        send(pd.player, new RefitResult(RefitResult.ACCEPTED, "Your ship is now the " + pd.request.shipName + "."));
+        return null;
+    }
+
     static String accept(Pending pd) {
+        if (pd.plan != null && pd.plan.isEmpty() && renames(pd)) return rename(pd); // a name alone: no market needed
         WingmanConfig cfg = WingmanConfig.load();
         if (dockedMarket() == null && acceptedAt(pd) == null) return "Dock at a market to accept it: the refit waits until then.";
         String why = refusal(pd.player, pd.request.memberId, cfg, acceptedAt(pd));
@@ -1008,6 +1045,10 @@ final class FriendRefit {
             if (!plan.sameAsBefore(c) && plan.after(c) != null && RefitRequest.CARGO.equals(plan.from(c))) PlayerItems.SET_ASIDE.add(pd.player.name, plan.after(c), -1);
         }
         pending.remove(pd.player.id);
+        if (!r.shipName.isEmpty() && !r.shipName.equals(m.getShipName())) { // its new name, sent with the refit
+            Global.getLogger(FriendRefit.class).info("Wingman: " + pd.player.name + " renamed " + m.getShipName() + " to " + r.shipName);
+            m.setShipName(r.shipName);
+        }
         CampaignLobby.forgetLoadout(m.getId());
         lastSent.remove(pd.player.id); // the joiner's refit screen gets the new loadout at once
         lastChecked = 0;

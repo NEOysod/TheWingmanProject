@@ -108,6 +108,11 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
     /** Accept, now or (under a core screen) once it closes. True when the list of requests changed. */
     private boolean accept(FriendRefit.Pending pd) {
         if (pd.acceptOnClose) { say("Already accepted: it is being done.", Panel.GOOD); return false; }
+        if (pd.plan.isEmpty() && FriendRefit.renames(pd)) { // a new name alone: done anywhere, at once
+            String why = FriendRefit.rename(pd);
+            say(why == null ? "Renamed." : "Couldn't rename: " + why + ".", why == null ? Panel.GOOD : Panel.BAD);
+            return true;
+        }
         if (!pd.acceptOnClose && !FriendRefit.docked()) { say("Dock at a market to accept it: the refit waits until then.", Panel.WARN); return false; }
         if (!pd.problems.isEmpty()) { say("It doesn't pass the checks (in red above), so it can't be accepted.", Panel.BAD); return false; }
         CampaignUIAPI ui = Global.getSector().getCampaignUI();
@@ -259,6 +264,7 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
         long ago = Math.max(0L, (System.currentTimeMillis() - pd.at) / 60000L);
         ny = Style.text(pd.player.name + " asks  -  " + (ago < 1 ? "just now" : ago + " min ago"), body, PlayerTags.color(pd.player.slot), lx, ny - 4f, lw) - 10f;
         if (!pd.request.note.isEmpty()) ny = Style.callout("\"" + pd.request.note + "\"", Style.ACCENT, lx, ny, lw) - 12f;
+        if (FriendRefit.renames(pd)) ny = Style.callout("New name: " + pd.request.shipName + "  (now: " + pd.plan.d.shipName + ")", Style.ACCENT, lx, ny, lw) - 12f;
         ny = Widgets.head("Changes", lx, ny);
         List<String[]> rows = FriendRefit.rows(pd);
         float rh = 46f, colW = (lw - 150f - 28f) * 0.42f, toW = (lw - 150f - 28f) - colW;
@@ -291,7 +297,7 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
         if (FriendRefit.docked() && (net != pd.request.expectCredits || pd.plan.storyPoints != pd.request.expectStoryPoints))
             py = Style.callout(pd.player.name + " was shown " + pd.request.expectCredits + " credits and " + pd.request.expectStoryPoints + " story points: something changed since.", Panel.WARN, px, py, pw) - 8f;
         py = Widgets.head("Checks", px, py);
-        if (!pd.acceptOnClose && !FriendRefit.docked()) py = Style.callout("Waiting for a market: dock at one to check this refit there and accept it.", Panel.WARN, px, py, pw) - 6f;
+        if (!pd.acceptOnClose && !FriendRefit.docked() && !(pd.plan.isEmpty() && FriendRefit.renames(pd))) py = Style.callout("Waiting for a market: dock at one to check this refit there and accept it.", Panel.WARN, px, py, pw) - 6f;
         else if (pd.acceptOnClose) py = Style.callout("Accepted: being done now.", Panel.GOOD, px, py, pw) - 6f;
         else if (pd.problems.isEmpty()) py = Style.callout("All checks pass.", Panel.GOOD, px, py, pw) - 6f;
         else for (String p : pd.problems) { if (py < bodyBottom + 140f) break; py = Style.callout(p, Panel.BAD, px, py, pw) - 6f; }
@@ -313,8 +319,9 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
             hits.add(bx + 52f, by, 44f, bh, "next");
             bx += 108f;
         }
-        boolean canAccept = pd.problems.isEmpty() && !pd.acceptOnClose && FriendRefit.docked();
-        String acc = pd.acceptOnClose ? "ACCEPTED" : !FriendRefit.docked() ? "[A]  ACCEPT AT A MARKET" : "[A]  ACCEPT";
+        boolean nameOnly = pd.plan.isEmpty() && FriendRefit.renames(pd);
+        boolean canAccept = pd.problems.isEmpty() && !pd.acceptOnClose && (FriendRefit.docked() || nameOnly);
+        String acc = pd.acceptOnClose ? "ACCEPTED" : nameOnly ? "[A]  ACCEPT NAME" : !FriendRefit.docked() ? "[A]  ACCEPT AT A MARKET" : "[A]  ACCEPT";
         float aw = Math.max(200f, Style.width(acc, Style.TITLE_FONT) + 40f), dw = 180f;
         float ax = x + w - 18f - aw, dx = ax - 10f - dw;
         Style.button(dx, by, dw, bh, pd.acceptOnClose ? "[D]  CANCEL" : "[D]  DENY", Panel.BAD, true, Widgets.over(dx, by, dw, bh));

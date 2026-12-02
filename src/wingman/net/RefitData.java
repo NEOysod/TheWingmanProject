@@ -100,6 +100,8 @@ public final class RefitData {
     public List<Loadout> loadouts = new ArrayList<Loadout>();
     /** The host sets weapon groups at once when asked (RefitRequest.groupsNow): false from a host that doesn't. */
     public boolean liveGroups;
+    /** The ship's name now (an older host sends none: "", and the joiner can't rename). */
+    public String shipName = "";
     /**
      * Weapons the joiner can group but not change, by slot: those in built-in slots, including ones a hull mod or
      * the variant put there rather than the hull's own list (a modded ship's built-in gun). Empty from an older host.
@@ -336,6 +338,8 @@ public final class RefitData {
                     o.writeUTF(e.getValue());
                 }
             }
+            if (groups != null) o.writeUTF(cap(shipName, 64)); // then the ship's name
+
         } catch (IOException ex) { throw new IllegalStateException(ex); }
         return w.done();
     }
@@ -439,6 +443,7 @@ public final class RefitData {
                 d.fixedWeapons.put(slot, id);
             }
         }
+        if (in.remaining() > 0) d.shipName = RefitRequest.cleanName(in.readUTF());
         return d;
     }
 

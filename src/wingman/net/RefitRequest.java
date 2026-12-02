@@ -32,6 +32,9 @@ public final class RefitRequest {
     }
 
     public String memberId = "", note = "";
+    /** The ship's new name ("": unchanged). Applied with the refit, or on its own without a market (FriendRefit). */
+    public String shipName = "";
+    public static final int MAX_NAME = 40;
     public List<Change> changes = new ArrayList<Change>();
     public List<String> addMods = new ArrayList<String>(), removeMods = new ArrayList<String>(), buildIn = new ArrayList<String>();
     public int vents, caps;
@@ -49,6 +52,12 @@ public final class RefitRequest {
     public Change change(String place, boolean wing) {
         for (Change c : changes) if (c.wing == wing && c.place.equals(place)) return c;
         return null;
+    }
+
+    /** A ship or officer name as typed: printable, single line, trimmed, at most MAX_NAME. */
+    public static String cleanName(String s) {
+        s = Roster.cleanLong(s == null ? "" : s).replace('\n', ' ').trim();
+        return s.length() > MAX_NAME ? s.substring(0, MAX_NAME).trim() : s;
     }
 
     private static String cap(String s, int n) { return s == null ? "" : s.length() > n ? s.substring(0, n) : s; }
@@ -94,8 +103,13 @@ public final class RefitRequest {
             o.writeVarInt(Math.max(0, Math.min(1000, caps)));
             o.writeInt(expectCredits);
             o.writeVarInt(Math.max(0, Math.min(1000, expectStoryPoints)));
-            if (groups != null) { o.writeByte(1); RefitData.writeGroups(o, groups); } // an older host reads up to here
-            if (groups != null && groupsNow) o.writeByte(1); // last
+            // (an older host reads the groups if there and stops; the name comes after both bytes)
+            if (groups != null || !shipName.isEmpty()) {
+                o.writeByte(groups != null ? 1 : 0);
+                if (groups != null) RefitData.writeGroups(o, groups);
+                o.writeByte(groups != null && groupsNow ? 1 : 0);
+                o.writeUTF(cap(shipName, MAX_NAME));
+            }
         } catch (IOException ex) { throw new IllegalStateException(ex); }
         return w.done();
     }
@@ -128,7 +142,8 @@ public final class RefitRequest {
         r.expectStoryPoints = in.readVarInt();
         if (r.expectStoryPoints < 0 || r.expectStoryPoints > 1000) throw new IOException("impossible story points");
         if (in.remaining() > 0 && in.readByte() == 1) r.groups = RefitData.readGroups(in);
-        if (r.groups != null && in.remaining() > 0) r.groupsNow = in.readByte() == 1;
+        if (in.remaining() > 0) r.groupsNow = in.readByte() == 1 && r.groups != null;
+        if (in.remaining() > 0) r.shipName = cleanName(in.readUTF());
         return r;
     }
 }
