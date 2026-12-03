@@ -1033,7 +1033,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /**
      * The host's turret angles for a ship have arrived (made at host time hostTime): how fast each was turning
      * since the last ones, so it is carried on between updates as a shield is. The same list again (nothing new):
-     * the host resends a turret only once it has turned 1.4° from what it last sent (see WingmanHostPlugin.TURRET_STEP),
+     * the host resends a turret only once it has turned 1° from what it last sent (see WingmanHostPlugin.TURRET_STEP),
      * so each goes on turning as it was, up to that far (until Dec 4: stood still until the next change, which
      * looked fine only while the host resent at 0.09°, a turret in nearly every update).
      */
@@ -5712,7 +5712,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         }
         short[] angles = pp.angles;
         float[] rates = pp.turretRate;
-        // carried on at the rate it was turning since its angles arrived, by at most what the host lets one drift (1.4°)
+        // carried on at the rate it was turning since its angles arrived, by at most what the host lets one drift (1°)
         float turretSince = Math.max(0f, Math.min(0.5f, clock - pp.anglesClock));
         final float turretDrift = 360f * WingmanHostPlugin.TURRET_STEP / 65536f;
         float hull = ship.getFacing();

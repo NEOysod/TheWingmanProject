@@ -1565,7 +1565,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private boolean fogBroken;
     private int trimmed, scriptEnds, halved;
     /** A turret moved by more than this (65536ths of a turn) sends its ship again. */
-    static final int TURRET_STEP = 256;
+    static final int TURRET_STEP = 182; // 1° (65536/360 = 182 steps)
     /** Why each ship state went out (see SENT_WHY), for the traffic line: what the upload goes on. */
     private final int[] sentWhy = new int[11];
     private static final String[] SENT_WHY = { "new or in full", "flown by a player", "turrets turned", "firing", "hit",
@@ -1737,7 +1737,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             }
             boolean aimed = last == null || last.angles == null || last.angles.length != n || tick - last.anglesTick >= refresh * 4
                     || (last.hidden && !hidden);
-            // A turret that has turned by more than 1.4° (256 of 65536 steps). The joiner carries each turret on at
+            // A turret that has turned by more than 1° (182 of 65536 steps). The joiner carries each turret on at
             // the rate it was turning, so this is what it may drift by. (0.9.4-beta: 2.8°; the test builds after it:
             // 0.09°, so every turret tracking something sent its ship in nearly every update.)
             for (int i = 0; !aimed && i < n; i++) {

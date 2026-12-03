@@ -33,7 +33,7 @@ public class SyncBench {
     static final boolean TIGHT = Boolean.getBoolean("bench.tight");
     static final boolean EXACT_FLUX = TIGHT || Boolean.getBoolean("bench.exactFlux");
     /** A turret is reported again once it has turned this far (65536ths of a turn) from what was last reported. */
-    static final int TURRET_STEP = TIGHT ? 16 : Integer.getInteger("bench.turretStep", 256);
+    static final int TURRET_STEP = TIGHT ? 16 : Integer.getInteger("bench.turretStep", 182);
 
     static final float DT = 1f / 60f;
 
