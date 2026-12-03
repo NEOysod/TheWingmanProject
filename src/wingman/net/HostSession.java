@@ -272,6 +272,15 @@ public final class HostSession {
     private HostSession(int port) throws IOException {
         this.port = port;
         this.server = Transport.listen(port);
+        acceptFrom(server, "Wingman-accept");
+        // Joiners who can reach this PC by UDP alone (a tunnel such as playit.gg's free tier): the same door, on the
+        // UDP port of the same number (see ReliableUdp).
+        Udp.Host u = udp();
+        if (u != null) acceptFrom(u.streams, "Wingman-accept-udp");
+    }
+
+    /** Lets connections in from one listener, on a thread of its own. */
+    private void acceptFrom(final RawIO.Listener server, String name) {
         Thread t = new Thread(new Runnable() {
             public void run() {
                 while (!server.isClosed()) {
@@ -289,7 +298,7 @@ public final class HostSession {
                     }
                 }
             }
-        }, "Wingman-accept");
+        }, name);
         t.setDaemon(true);
         t.start();
     }

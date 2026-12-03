@@ -97,6 +97,8 @@ final class Settings {
                 "On: everything sent is compressed, if the other side can read it. Used from the next time you connect."));
         ITEMS.add(new Item(3, "useUdp", "Updates and controls by UDP", BOTH, false, YES_NO,
                 "On: a lost packet costs one update, not a freeze. Falls back to TCP by itself where UDP can't get through. Needed on both; used from the next time you connect."));
+        ITEMS.add(new Item(3, "connectUdpOnly", "Connect by UDP only (playit.gg)", JOINER, true, YES_NO,
+                "On: connect to the host by UDP alone, without trying TCP first. For a host behind a tunnel that passes only UDP (playit.gg's free tier). Off, UDP alone is still tried when TCP can't reach the host."));
         ITEMS.add(new Item(3, "bandwidthLimit", "Bandwidth limit per joiner (KB/s)", HOST, true, new String[] { "off", "24", "32", "48", "64", "96", "128" },
                 "When a big battle needs more than this, what matters most to each joiner (near their ship, ships before fighters before missiles, anything firing) goes first; the rest a moment later."));
         ITEMS.add(new Item(3, "trimUnseen", "Send unseen enemies less often", HOST, false, YES_NO,

@@ -267,7 +267,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     if (form.status.isEmpty() || form.statusColor != Panel.BAD) { form.status = link.getError(); form.statusColor = Panel.BAD; }
                     hostLine = "";
                 }
-                if (state == ClientLink.State.CONNECTED) { form.status = "Connected to " + connectedTo + "."; form.statusColor = Panel.GOOD; }
+                if (state == ClientLink.State.CONNECTED) { form.status = "Connected to " + connectedTo + ("UDP only".equals(ClientLink.get().how) ? " (by UDP only)." : "."); form.statusColor = Panel.GOOD; }
                 if (state != ClientLink.State.CONNECTED) {
                     welcomed = false; withHost = ""; roster = null; lobbyOpen = false; lobbyShown = false; JoinSetup.lobbyPick = null;
                     lobby.refit.saveDraft(); refitMember = ""; refitData = null; if (lobby.page == LobbyScreen.REFIT) lobby.page = LobbyScreen.FLEET;
@@ -447,6 +447,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     @Override
     public void processInputPreCoreControls(float amount, List<InputEventAPI> events) {
         if (broken || !onTitle() || events == null) return;
+        if (TitleMenu.gameBusy()) return; // the game's own dialog or codex is open: its keys and clicks (see TitleMenu.gameBusy)
         try {
             if (!clicked.isEmpty()) { // clicks on key hints: as if those keys were pressed, before the real ones
                 List<InputEventAPI> all = new ArrayList<InputEventAPI>(clicked);
@@ -1052,6 +1053,12 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
 
     private void renderScaled(ViewportAPI viewport) {
         if (broken || !onTitle()) return;
+        if (TitleMenu.gameBusy()) { // the game's own dialog or codex is open: nothing of ours over it, until it closes
+            screenUp = false;
+            panel.hide();
+            wasDown = wasClickDown = wasLobbyDown = Mouse.isButtonDown(0);
+            return;
+        }
         try {
             ClientLink.State state = ClientLink.get().getState();
             boolean over = overButton();

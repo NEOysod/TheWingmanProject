@@ -51,6 +51,12 @@
     # working: the mod finds that out by itself. Set on both PCs. false: TCP only, as before.
     "useUdp": true,
 
+    # Joiner. Everything can also go by UDP alone: when TCP can't reach the host (a tunnel such as playit.gg's
+    # free tier passes only UDP), the connection is made by UDP instead, on the same port, by itself. true: go
+    # straight to UDP without trying TCP first (saves up to 5 s of waiting). The host needs nothing set: it
+    # answers both. Needs "useUdp" on the host.
+    "connectUdpOnly": false,
+
     # true: enemy ships, fighters and missiles that nobody on your side can see (they are in the fog of war,
     # not on anyone's radar) are only reported to joiners about once a second instead of constantly, and in
     # full again the moment they come into view. Saves bandwidth in big battles. An enemy that is firing or

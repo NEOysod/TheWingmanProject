@@ -413,6 +413,25 @@ public class NetTest {
             check("controls that arrive after newer ones are ignored", udpPlayer.input.seq == 77 && udpPlayer.input.has(InputState.FIRE));
             link.disconnect();
             long dEnd = System.currentTimeMillis() + 2000; while (System.currentTimeMillis() < dEnd && host.getPlayers().contains(udpPlayer)) { host.pump(); Thread.sleep(10); }
+
+            // by UDP alone (a tunnel such as playit.gg's free tier): the same join, the same messages, updates still by the UDP side road
+            ClientLink.udpOnly = true;
+            link.connect("127.0.0.1", port, "UdpOnly", MODS, "", "");
+            HostSession.Player only = null;
+            long oEnd = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < oEnd && (only == null || !link.describeUdp().startsWith("UDP open"))) {
+                host.pump();
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("UdpOnly")) only = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            check("a joiner connects by UDP alone and is let in (" + link.how + ", " + link.describeUdp() + ")", only != null && "UDP only".equals(link.how) && link.getConn().udpOnly());
+            check("its updates still go by the UDP side road", link.describeUdp().startsWith("UDP open"));
+            link.disconnect();
+            ClientLink.udpOnly = false;
+            long oGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < oGone && host.getPlayers().contains(only)) { host.pump(); Thread.sleep(10); }
+            check("and leaves cleanly", !host.getPlayers().contains(only));
         }
 
         // side channels

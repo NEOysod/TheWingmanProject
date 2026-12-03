@@ -56,6 +56,15 @@ public final class Conn {
         return new Conn(Transport.connect(address, port));
     }
 
+    /** Connect to a host by UDP alone (see ReliableUdp), for tunnels that pass nothing else. Blocks. */
+    public static Conn openUdp(String address, int port) throws IOException {
+        if (!Udp.available()) throw new IOException("the game does not allow UDP sockets");
+        return new Conn(ReliableUdp.connect(address, port));
+    }
+
+    /** True if this connection runs on UDP alone. */
+    public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
+
     Conn(RawIO rawIo) { this(rawIo, MAX_FRAME, 0); }
 
     /**

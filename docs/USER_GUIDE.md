@@ -47,7 +47,10 @@ and in a campaign friends can connect as soon as you load your save, while you a
 1. **Let friends reach you.** They need to reach your PC on port **24816**. Pick one:
    - the same home network,
    - a virtual LAN such as Radmin VPN, Tailscale, ZeroTier or Hamachi,
-   - a port forward on your router (TCP and UDP 24816).
+   - a port forward on your router (TCP and UDP 24816),
+   - a tunnel such as **playit.gg**: its free tier passes UDP only, and that is enough. Make a UDP tunnel to
+     local port 24816 and give friends the address and port playit shows (for example `name.at.ply.gg:12345`).
+     Joiners type it as it is; when TCP can't get through, Wingman connects by UDP alone by itself.
 2. **Give them your address.** Open the CO-OP panel on the title screen; your addresses are listed there.
    For Radmin, it is the one starting with 26. They are not shown during a battle unless you switch on
    "Show my addresses in battle", so they don't end up on a stream or a screenshot.
@@ -381,6 +384,13 @@ needed.
 
 **Over the internet without a virtual LAN** the host forwards TCP and UDP 24816 on their router to their PC
 and gives friends their public address. Set a password.
+
+**Through playit.gg (or any tunnel that passes only UDP)** the host makes a UDP tunnel to local port 24816 and
+gives friends the tunnel's address with its port. Nothing else is set on the host: it answers both kinds of
+connection. Joiners type the address with the port; when TCP can't reach the host (after up to 5 seconds),
+the connection is made by UDP alone, which carries everything TCP would. "Connect by UDP only (playit.gg)" in
+the joiner's settings skips the TCP try. The joiner's form then says "connected by UDP only". Set a password:
+anyone with the tunnel address can reach the port.
 
 **Is UDP being used?** With the detailed log on, the joiner's log says "UDP in use" and the host's log
 lists, per player, how many updates went by UDP and by TCP.

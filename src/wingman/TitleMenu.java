@@ -27,7 +27,10 @@ final class TitleMenu {
 
     private static String repeat(char c, int n) { StringBuilder sb = new StringBuilder(n); for (int i = 0; i < n; i++) sb.append(c); return sb.toString(); }
 
-    private static MethodHandle getter, hide, show;
+    private static MethodHandle getter, hide, show, fader;
+    /** The title screen's open dialog (its private "dialogType": settings, load game, codex, a high score...); null if not found. */
+    private static MethodHandle dialogGetter, codexShowing;
+    private static boolean busyTried;
     private static boolean broken, hidden;
     /** Back on the title screen from a battle: whether the menu is shown or hidden isn't known (see forget). */
     private static boolean unsure;
@@ -50,6 +53,8 @@ final class TitleMenu {
                     MethodHandle h = l.findVirtual(widget, "hide", MethodType.methodType(void.class));
                     MethodHandle s = l.findVirtual(widget, "show", MethodType.methodType(void.class));
                     getter = g; hide = h; show = s;
+                    try { fader = l.findVirtual(widget, "getFader", MethodType.methodType(com.fs.graphics.util.Fader.class)); }
+                    catch (Throwable t) { fader = null; } // then the menu's state is taken from what we last did
                     return true;
                 } catch (ClassNotFoundException e) { missing = e; }
                 catch (NoSuchFieldException e) { missing = e; }
@@ -69,13 +74,69 @@ final class TitleMenu {
         return getter.invoke(s);
     }
 
+    /**
+     * True while the game has a window of its own open on the title screen: one of its dialogs (settings, load game,
+     * a "new high score" note after a mission...) or the codex. Our screens then stand aside, drawing nothing and
+     * taking no keys or clicks, so it can be seen and closed. (Until Dec 4 our screen could come up over such a
+     * window and take every click: the window stayed open unseen, and the game opens no other while one is, so the
+     * Codex button did nothing afterwards.)
+     */
+    static boolean gameBusy() {
+        if (!busyTried) {
+            busyTried = true;
+            try {
+                Class<?> title = com.fs.starfarer.title.TitleScreenState.class;
+                MethodHandle pli = MethodHandles.lookup().findStatic(MethodHandles.class, "privateLookupIn",
+                        MethodType.methodType(MethodHandles.Lookup.class, Class.class, MethodHandles.Lookup.class));
+                MethodHandles.Lookup l = (MethodHandles.Lookup) pli.invoke(title, MethodHandles.lookup());
+                Class<?> type = Class.forName(title.getName() + "$o", false, title.getClassLoader());
+                dialogGetter = l.findGetter(title, "dialogType", type);
+            } catch (Throwable t) {
+                Global.getLogger(TitleMenu.class).info("Wingman: the title screen's open dialog can't be seen on this game version (" + t + ")");
+            }
+            try {
+                Class<?> codex = Class.forName("com.fs.starfarer.codex2.CodexDialog", false, com.fs.starfarer.title.TitleScreenState.class.getClassLoader());
+                codexShowing = MethodHandles.publicLookup().findStaticGetter(codex, "showing", boolean.class);
+            } catch (Throwable t) {
+                try {
+                    Class<?> codex = Class.forName("com.fs.starfarer.codex2.CodexDialog", false, com.fs.starfarer.title.TitleScreenState.class.getClassLoader());
+                    MethodHandle pli = MethodHandles.lookup().findStatic(MethodHandles.class, "privateLookupIn",
+                            MethodType.methodType(MethodHandles.Lookup.class, Class.class, MethodHandles.Lookup.class));
+                    MethodHandles.Lookup l = (MethodHandles.Lookup) pli.invoke(codex, MethodHandles.lookup());
+                    codexShowing = l.findStaticGetter(codex, "showing", boolean.class);
+                } catch (Throwable t2) { codexShowing = null; }
+            }
+        }
+        try {
+            AppState s = AppDriver.getInstance().getCurrentState();
+            if (!(s instanceof com.fs.starfarer.title.TitleScreenState)) return false;
+            if (dialogGetter != null && dialogGetter.invoke(s) != null) return true;
+            if (codexShowing != null && (Boolean) codexShowing.invoke()) return true;
+            return ((com.fs.starfarer.title.TitleScreenState) s).isShowingCodex();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Whether the game's menu is really showing or coming in (the game shows it itself after its dialogs and missions). */
+    private static boolean showing(Object w) {
+        if (fader == null) return !hidden;
+        try {
+            com.fs.graphics.util.Fader f = (com.fs.graphics.util.Fader) fader.invoke(w);
+            return f != null && !f.isFadedOut() && !f.isFadingOut();
+        } catch (Throwable t) {
+            return !hidden;
+        }
+    }
+
     /** Hide the menu and logo; false if that can't be done (then nothing changed). */
     static boolean hide() {
         if (!ready()) return false;
         try {
             Object w = widget();
             if (w == null) return false;
-            if (!hidden || unsure) hide.invoke(w);
+            // (Hidden again if the game showed it meanwhile: it does after its own dialogs, the codex and missions.)
+            if (!hidden || unsure || showing(w)) hide.invoke(w);
             hidden = true;
             unsure = false;
             return true;
@@ -86,14 +147,14 @@ final class TitleMenu {
         }
     }
 
-    /** Show them again (when the lobby closes). */
+    /** Show them again (when the lobby closes). Not while the game has a dialog or the codex open: it hid the menu for that. */
     static void show() {
-        if ((!hidden && !unsure) || getter == null) return;
+        if ((!hidden && !unsure) || getter == null || gameBusy()) return;
         hidden = false;
         unsure = false;
         try {
             Object w = widget();
-            if (w != null) show.invoke(w);
+            if (w != null && !showing(w)) show.invoke(w);
         } catch (Throwable t) {
             Global.getLogger(TitleMenu.class).warn("Wingman: could not show the title menu again", t);
         }

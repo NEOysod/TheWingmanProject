@@ -18,6 +18,14 @@ public final class ClientLink {
 
     private ClientLink() {}
 
+    /**
+     * Connect by UDP alone, without trying TCP first (WingmanConfig.connectUdpOnly). Either way, when TCP can't
+     * reach the host, UDP alone is tried next: a host behind a tunnel that passes only UDP (playit.gg's free tier).
+     */
+    public static volatile boolean udpOnly;
+    /** How the connection was made, for the form and the log: "TCP" or "UDP only". */
+    public volatile String how = "";
+
     public State getState() {
         Conn c = conn;
         if (state == State.CONNECTED && c != null && !c.isClosed() && c.idleMillis() > HostSession.LINK_TIMEOUT_MS) {
@@ -75,7 +83,20 @@ public final class ClientLink {
         Thread t = new Thread(new Runnable() {
             public void run() {
                 try {
-                    final Conn c = Conn.open(address, port);
+                    Conn opened = null;
+                    String tcpWhy = null;
+                    if (!udpOnly) {
+                        try { opened = Conn.open(address, port); }
+                        catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); }
+                    }
+                    if (opened == null) {
+                        try { opened = Conn.openUdp(address, port); }
+                        catch (IOException e) {
+                            throw new IOException((tcpWhy == null ? "" : "TCP: " + tcpWhy + "; ") + "UDP: " + e.getMessage());
+                        }
+                    }
+                    final Conn c = opened;
+                    how = c.udpOnly() ? "UDP only" : "TCP";
                     // The host may offer UDP for updates and controls; that is settled here, out of the game's sight.
                     c.tap(new Conn.Tap() {
                         public boolean take(byte type, byte[] data) {

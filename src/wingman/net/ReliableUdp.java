@@ -1,0 +1,410 @@
+package wingman.net;
+
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * A connection that needs only UDP: the reliable, in-order byte stream TCP gives, built on datagrams, so a host
+ * can be reached through tunnels that pass UDP alone (playit.gg's free tier). Everything else is as on TCP: the
+ * same messages in the same framing (Conn runs on top of this as on a socket), and position updates and controls
+ * still go by the UDP side road beside it (see Udp), through the same port.
+ *
+ * Each datagram: MAGIC (8 bytes; never a player's UDP token, so the host's one UDP socket tells the two apart),
+ * the connection's id (8, picked by the joiner), kind (1), sequence number (4), cumulative ack (4: every segment
+ * below it has arrived), selective acks (4: bit i set = segment ack + 1 + i has arrived too), then the data (up
+ * to SEGMENT bytes, DATA only).
+ *
+ * Sending: data is cut into segments; up to 'cwnd' of them are in flight. One not acknowledged within the
+ * retransmission timeout (from the measured round trip, as TCP's) is sent again, and so is one that three later
+ * segments overtook; either halves cwnd (at most once a round trip), which otherwise grows by one per round trip
+ * (from 16, faster at first): the link is filled as far as it takes, not past it. A writer blocks while more than
+ * BUFFER bytes wait, as a socket's write does, so the Conn above sees a backed-up link the same way.
+ * Receiving: segments that came early wait until the gap before them is filled; every DATA is acknowledged.
+ * Opening: SYN until SYN_ACK (4 a second, up to OPEN_MS). Closing: FIN. Silence for IDLE_MS closes it.
+ */
+public final class ReliableUdp {
+    private ReliableUdp() {}
+
+    /** Starts every datagram of these connections: "WGSTRM01". */
+    static final long MAGIC = 0x5747_5354_524D_3031L;
+    static final int SYN = 1, SYN_ACK = 2, DATA = 3, ACK = 4, FIN = 5;
+    static final int HEAD = 8 + 8 + 1 + 4 + 4 + 4;
+    /** Data in one datagram (with the head, well under what any link or VPN passes whole). */
+    static final int SEGMENT = 1100;
+    /** Bytes a writer may have waiting before write() blocks. */
+    static final int BUFFER = 512 * 1024;
+    static final long OPEN_MS = 6000, IDLE_MS = 20000, KEEPALIVE_MS = 1000;
+    static final int CWND_START = 16, CWND_MAX = 2048, CWND_MIN = 4, MAX_EARLY = 4096;
+    static final long RTO_MIN = 200, RTO_MAX = 3000;
+
+    /** For tests: the share of datagrams dropped on the way out, on purpose. */
+    static volatile double testLoss;
+
+    static void putLong(byte[] b, int at, long v) { for (int i = 0; i < 8; i++) b[at + i] = (byte) (v >>> (56 - 8 * i)); }
+    static long getLong(byte[] b, int at) { long v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | (b[at + i] & 0xFF); return v; }
+    static void putInt(byte[] b, int at, int v) { b[at] = (byte) (v >>> 24); b[at + 1] = (byte) (v >>> 16); b[at + 2] = (byte) (v >>> 8); b[at + 3] = (byte) v; }
+    static int getInt(byte[] b, int at) { return ((b[at] & 0xFF) << 24) | ((b[at + 1] & 0xFF) << 16) | ((b[at + 2] & 0xFF) << 8) | (b[at + 3] & 0xFF); }
+
+    /** True if a datagram is one of these connections' (checked first by the host's UDP socket). */
+    static boolean ours(byte[] b, int len) { return len >= HEAD && getLong(b, 0) == MAGIC; }
+
+    /** Where a connection's datagrams go out: the joiner's own socket, or the host's shared one. */
+    interface Wire { void send(byte[] datagram, SocketAddress to); }
+
+    /** One connection, either end. */
+    static class Stream implements RawIO {
+        final long id;
+        private volatile SocketAddress peer;
+        private final Wire wire;
+        private final boolean joinerEnd;
+
+        // sending (under 'this')
+        private static final class Seg { final int seq; final byte[] data; long sentAt; int sends; long rto; boolean sacked; Seg(int s, byte[] d) { seq = s; data = d; } }
+        private final ArrayDeque<byte[]> unsent = new ArrayDeque<byte[]>();
+        private int unsentBytes;
+        private final TreeMap<Integer, Seg> inFlight = new TreeMap<Integer, Seg>();
+        private int nextSeq, inFlightBytes;
+        private double cwnd = CWND_START;
+        private int ssthresh = 512;
+        private long lastCutAt;
+        private double srtt = -1, rttvar;
+        private long lastSentAt;
+
+        // receiving (under 'this')
+        private int rcvNext;
+        private final TreeMap<Integer, byte[]> early = new TreeMap<Integer, byte[]>();
+        private final LinkedBlockingQueue<byte[]> readable = new LinkedBlockingQueue<byte[]>();
+        private byte[] reading;
+        private int readingAt;
+        private volatile long heardAt = System.currentTimeMillis();
+        private boolean ackOwed;
+
+        volatile boolean open, closed;
+        private volatile String closeReason = "";
+        public volatile long retransmits, segmentsOut, segmentsIn;
+
+        Stream(long id, SocketAddress peer, Wire wire, boolean joinerEnd) { this.id = id; this.peer = peer; this.wire = wire; this.joinerEnd = joinerEnd; }
+
+        private byte[] head(int kind, int seq, int extra) {
+            byte[] b = new byte[HEAD + extra];
+            putLong(b, 0, MAGIC);
+            putLong(b, 8, id);
+            b[16] = (byte) kind;
+            putInt(b, 17, seq);
+            putInt(b, 21, rcvNext);
+            int sack = 0;
+            for (int i = 0; i < 32; i++) if (early.containsKey(rcvNext + 1 + i)) sack |= 1 << i;
+            putInt(b, 25, sack);
+            return b;
+        }
+
+        private void out(byte[] b) {
+            lastSentAt = System.currentTimeMillis();
+            if (testLoss > 0 && Math.random() < testLoss) return;
+            wire.send(b, peer);
+        }
+
+        void sendControl(int kind) { synchronized (this) { out(head(kind, nextSeq, 0)); ackOwed = false; } }
+
+        // ---- the game's side (Conn's reader and writer threads) ----
+
+        public int read(byte[] b, int off, int len) throws IOException {
+            while (reading == null || readingAt >= reading.length) {
+                if (closed && readable.isEmpty()) return -1;
+                try { reading = readable.poll(250, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { throw new IOException("interrupted"); }
+                readingAt = 0;
+                if (reading != null && reading.length == 0) { reading = null; if (closed) return -1; } // (the wake-up after closing)
+            }
+            int n = Math.min(len, reading.length - readingAt);
+            System.arraycopy(reading, readingAt, b, off, n);
+            readingAt += n;
+            return n;
+        }
+
+        public void write(byte[] b, int off, int len) throws IOException {
+            synchronized (this) {
+                while (!closed && unsentBytes + inFlightBytes > BUFFER) {
+                    try { wait(100); } catch (InterruptedException e) { throw new IOException("interrupted"); }
+                }
+                if (closed) throw new IOException("closed: " + closeReason);
+                for (int at = 0; at < len; at += SEGMENT) {
+                    int n = Math.min(SEGMENT, len - at);
+                    byte[] seg = new byte[n];
+                    System.arraycopy(b, off + at, seg, 0, n);
+                    unsent.add(seg);
+                    unsentBytes += n;
+                }
+                pump(System.currentTimeMillis());
+            }
+        }
+
+        public void close() { close("closed here", true); }
+
+        void close(String why, boolean tell) {
+            synchronized (this) {
+                if (closed) return;
+                if (tell && open) for (int i = 0; i < 3; i++) out(head(FIN, nextSeq, 0));
+                closed = true;
+                closeReason = why;
+                notifyAll();
+            }
+            readable.add(new byte[0]); // wakes a waiting reader
+        }
+
+        public String remote() { return String.valueOf(peer) + " (UDP only)"; }
+
+        // ---- the network's side ----
+
+        /** A datagram for this connection. */
+        void received(byte[] b, int len, SocketAddress from) {
+            heardAt = System.currentTimeMillis();
+            if (from != null) peer = from; // (a tunnel may move the joiner's address; the id is what counts)
+            int kind = b[16];
+            int seq = getInt(b, 17), ack = getInt(b, 21), sack = getInt(b, 25);
+            synchronized (this) {
+                if (closed) return;
+                if (kind == FIN) { close("the other side closed the connection", false); return; }
+                if (kind == SYN) { if (!joinerEnd) out(head(SYN_ACK, nextSeq, 0)); return; }
+                if (kind == SYN_ACK) { if (joinerEnd && !open) { open = true; notifyAll(); } return; }
+                open = true;
+                acked(ack, sack, heardAt);
+                if (kind == DATA && len > HEAD) {
+                    segmentsIn++;
+                    if (seq - rcvNext >= 0 && seq - rcvNext < MAX_EARLY && !early.containsKey(seq)) {
+                        byte[] d = new byte[len - HEAD];
+                        System.arraycopy(b, HEAD, d, 0, d.length);
+                        early.put(seq, d);
+                        byte[] next;
+                        while ((next = early.remove(rcvNext)) != null) { readable.add(next); rcvNext++; }
+                    }
+                    ackOwed = true; // (a segment already had is acknowledged again: our last ack may have been lost)
+                }
+                pump(heardAt);
+            }
+        }
+
+        /** The other side has everything below 'ack', and the segments 'sack' names. Under 'this'. */
+        private void acked(int ack, int sack, long now) {
+            boolean any = false;
+            for (Iterator<Seg> it = inFlight.values().iterator(); it.hasNext();) {
+                Seg s = it.next();
+                boolean got = s.seq - ack < 0;
+                if (!got) { int bit = s.seq - ack - 1; got = bit >= 0 && bit < 32 && (sack & (1 << bit)) != 0; if (got && !s.sacked) { s.sacked = true; } }
+                if (!got) continue;
+                if (s.seq - ack < 0 || s.sacked) {
+                    if (s.sends == 1) sampleRtt(now - s.sentAt);
+                    inFlightBytes -= s.data.length;
+                    it.remove();
+                    any = true;
+                    cwnd += cwnd < ssthresh ? 1.0 : 1.0 / cwnd;
+                    if (cwnd > CWND_MAX) cwnd = CWND_MAX;
+                }
+            }
+            // Overtaken three times: lost on the way, most likely; sent again at once (once a round trip).
+            if (!inFlight.isEmpty()) {
+                int highest = ack + 32;
+                for (int i = 31; i >= 0; i--) if ((sack & (1 << i)) != 0) { highest = ack + 1 + i; break; }
+                if ((sack != 0) && highest - ack >= 3) {
+                    for (Seg s : inFlight.values()) {
+                        if (highest - s.seq < 3) break;
+                        if (now - s.sentAt > Math.max(50, (long) (srtt < 0 ? 100 : srtt))) { resend(s, now); cut(now); }
+                    }
+                }
+            }
+            if (any) notifyAll();
+        }
+
+        private void sampleRtt(long r) {
+            if (r < 0) return;
+            if (srtt < 0) { srtt = r; rttvar = r / 2.0; }
+            else { rttvar = 0.75 * rttvar + 0.25 * Math.abs(srtt - r); srtt = 0.875 * srtt + 0.125 * r; }
+        }
+
+        private long rto() { return srtt < 0 ? 1000 : Math.max(RTO_MIN, Math.min(RTO_MAX, (long) (srtt + 4 * rttvar))); }
+
+        private void cut(long now) {
+            if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
+            lastCutAt = now;
+            ssthresh = Math.max(CWND_MIN, (int) (cwnd / 2));
+            cwnd = Math.max(CWND_MIN, cwnd / 2);
+        }
+
+        private void resend(Seg s, long now) {
+            s.sends++;
+            s.sentAt = now;
+            s.rto = Math.min(RTO_MAX, Math.max(rto(), s.rto * 2));
+            retransmits++;
+            byte[] d = head(DATA, s.seq, s.data.length);
+            System.arraycopy(s.data, 0, d, HEAD, s.data.length);
+            out(d);
+            ackOwed = false;
+        }
+
+        /** Sends what may go now: timed-out segments again, new ones while the window allows, an ack owed. Under 'this'. */
+        void pump(long now) {
+            if (closed) return;
+            if (!open) return;
+            boolean timedOut = false;
+            for (Seg s : inFlight.values()) {
+                if (!s.sacked && now - s.sentAt > s.rto) { resend(s, now); timedOut = true; }
+            }
+            if (timedOut) cut(now);
+            while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {
+                byte[] data = unsent.poll();
+                unsentBytes -= data.length;
+                Seg s = new Seg(nextSeq++, data);
+                s.sends = 1;
+                s.sentAt = now;
+                s.rto = rto();
+                inFlight.put(s.seq, s);
+                inFlightBytes += data.length;
+                byte[] d = head(DATA, s.seq, data.length);
+                System.arraycopy(data, 0, d, HEAD, data.length);
+                out(d);
+                segmentsOut++;
+                ackOwed = false;
+                notifyAll();
+            }
+            if (ackOwed || now - lastSentAt > KEEPALIVE_MS) { out(head(ACK, nextSeq, 0)); ackOwed = false; }
+            if (now - heardAt > IDLE_MS) { close("nothing heard by UDP for " + (IDLE_MS / 1000) + " s", true); }
+        }
+
+        /** Round trip as measured (ms), or -1. */
+        int rttMs() { return srtt < 0 ? -1 : (int) srtt; }
+    }
+
+    // ---- the joiner's end ----
+
+    /** Opens a connection to the host by UDP alone. Blocks until it answers (or OPEN_MS passes). */
+    static RawIO connect(String address, int port) throws IOException {
+        final DatagramSocket socket = new DatagramSocket();
+        socket.setSoTimeout(10);
+        final SocketAddress host = new InetSocketAddress(address, port);
+        if (((InetSocketAddress) host).isUnresolved()) { socket.close(); throw new IOException("unknown host " + address); }
+        long id = Double.doubleToLongBits(Math.random()) ^ (System.nanoTime() * 0x9E3779B97F4A7C15L);
+        if (id == MAGIC) id++;
+        final Stream st = new Stream(id, host, new Wire() {
+            public void send(byte[] d, SocketAddress to) {
+                try { socket.send(new DatagramPacket(d, d.length, to)); NetStats.wireOut(d.length); } catch (IOException e) { /* lost like any datagram */ }
+            }
+        }, true) {
+            @Override public void close() { super.close(); socket.close(); }
+        };
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                byte[] buf = new byte[2048];
+                DatagramPacket d = new DatagramPacket(buf, buf.length);
+                long lastSyn = 0;
+                while (!st.closed) {
+                    long now = System.currentTimeMillis();
+                    if (!st.open && now - lastSyn >= 250) { lastSyn = now; st.sendControl(SYN); }
+                    try {
+                        d.setLength(buf.length);
+                        socket.receive(d);
+                        NetStats.wireIn(d.getLength());
+                        if (ours(buf, d.getLength()) && getLong(buf, 8) == st.id) st.received(buf, d.getLength(), null);
+                    } catch (SocketTimeoutException e) {
+                        // time to look at what is due
+                    } catch (IOException e) {
+                        if (st.closed) return;
+                    } catch (RuntimeException e) {
+                        // one bad datagram is nothing
+                    }
+                    synchronized (st) { st.pump(System.currentTimeMillis()); }
+                }
+                socket.close();
+            }
+        }, "Wingman-udp-stream");
+        t.setDaemon(true);
+        t.start();
+        long until = System.currentTimeMillis() + OPEN_MS;
+        synchronized (st) {
+            while (!st.open && !st.closed && System.currentTimeMillis() < until) {
+                try { st.wait(50); } catch (InterruptedException e) { break; }
+            }
+            if (!st.open) {
+                st.closed = true;
+                socket.close();
+                throw new IOException("no answer by UDP within " + (OPEN_MS / 1000) + " s");
+            }
+        }
+        return st;
+    }
+
+    // ---- the host's end ----
+
+    /** Connections arriving on the host's UDP socket (see Udp.Host), handed out by accept() like a server socket's. */
+    static final class Listener implements RawIO.Listener {
+        private final Wire wire;
+        private final ConcurrentHashMap<Long, Stream> streams = new ConcurrentHashMap<Long, Stream>();
+        private final LinkedBlockingQueue<Stream> arrived = new LinkedBlockingQueue<Stream>();
+        private volatile boolean closed;
+        /** Connections at once, open or opening: more SYNs than this are ignored. */
+        static final int MAX_STREAMS = 64;
+
+        Listener(Wire wire) {
+            this.wire = wire;
+            Thread t = new Thread(new Runnable() {
+                public void run() {
+                    while (!closed) {
+                        try { Thread.sleep(10); } catch (InterruptedException e) { return; }
+                        long now = System.currentTimeMillis();
+                        for (Iterator<Stream> it = streams.values().iterator(); it.hasNext();) {
+                            Stream s = it.next();
+                            synchronized (s) { s.pump(now); }
+                            if (s.closed) it.remove();
+                        }
+                    }
+                }
+            }, "Wingman-udp-streams");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        /** A datagram that starts with MAGIC. On the UDP socket's thread. */
+        void received(byte[] b, int len, SocketAddress from) {
+            if (closed) return;
+            long id = getLong(b, 8);
+            Stream s = streams.get(id);
+            if (s == null) {
+                if (b[16] != SYN || streams.size() >= MAX_STREAMS) return; // not one of ours: no answer, no work
+                s = new Stream(id, from, wire, false);
+                s.open = true;
+                streams.put(id, s);
+                arrived.add(s);
+            }
+            s.received(b, len, from);
+        }
+
+        public RawIO accept() throws IOException {
+            while (!closed) {
+                try {
+                    Stream s = arrived.poll(500, TimeUnit.MILLISECONDS);
+                    if (s != null) return s;
+                } catch (InterruptedException e) { throw new IOException("interrupted"); }
+            }
+            throw new IOException("closed");
+        }
+
+        public void close() {
+            closed = true;
+            List<Stream> all = new ArrayList<Stream>(streams.values());
+            for (Stream s : all) s.close("the host stopped", true);
+            streams.clear();
+        }
+
+        public boolean isClosed() { return closed; }
+    }
+}

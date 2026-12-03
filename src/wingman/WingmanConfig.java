@@ -37,6 +37,11 @@ public final class WingmanConfig {
     public boolean compressLink = true;
     /** Send position updates and controls by UDP where it gets through (TCP otherwise, and for everything else). */
     public boolean useUdp = true;
+    /**
+     * Joiner: connect by UDP alone, without trying TCP first (for a host behind a tunnel that passes only UDP, such
+     * as playit.gg's free tier). Off, UDP alone is still tried whenever TCP can't reach the host; on saves the wait.
+     */
+    public boolean connectUdpOnly = false;
     /** Joiner: the ship you fly moves at once under your own controls, and is kept in step with the host's. */
     public boolean predictOwnShip = true;
     /**
@@ -149,6 +154,7 @@ public final class WingmanConfig {
         // The connection is made from more than one place (title screen, join mission): it reads these.
         wingman.net.Conn.compression = c.compressLink;
         wingman.net.Conn.udp = c.useUdp;
+        wingman.net.ClientLink.udpOnly = c.connectUdpOnly;
         return c;
     }
 
@@ -205,6 +211,7 @@ public final class WingmanConfig {
             c.compactUpdates = j.optBoolean("compactUpdates", c.compactUpdates);
             c.compressLink = j.optBoolean("compressLink", c.compressLink);
             c.useUdp = j.optBoolean("useUdp", c.useUdp);
+            c.connectUdpOnly = j.optBoolean("connectUdpOnly", c.connectUdpOnly);
             c.syncStats = j.optBoolean("syncStats", c.syncStats);
             c.syncScriptMemory = j.optBoolean("syncScriptMemory", c.syncScriptMemory);
             c.campaignStandIn = j.optBoolean("campaignStandIn", c.campaignStandIn);
@@ -256,6 +263,7 @@ public final class WingmanConfig {
         if ("compactUpdates".equals(key)) return String.valueOf(compactUpdates);
         if ("compressLink".equals(key)) return String.valueOf(compressLink);
         if ("useUdp".equals(key)) return String.valueOf(useUdp);
+        if ("connectUdpOnly".equals(key)) return String.valueOf(connectUdpOnly);
         if ("predictOwnShip".equals(key)) return String.valueOf(predictOwnShip);
         if ("autoJoin".equals(key)) return String.valueOf(autoJoin);
         if ("campaignLobby".equals(key)) return String.valueOf(campaignLobby);
@@ -324,6 +332,7 @@ public final class WingmanConfig {
             else if ("compactUpdates".equals(key)) compactUpdates = yes(value);
             else if ("compressLink".equals(key)) compressLink = yes(value);
             else if ("useUdp".equals(key)) useUdp = yes(value);
+            else if ("connectUdpOnly".equals(key)) { connectUdpOnly = yes(value); wingman.net.ClientLink.udpOnly = connectUdpOnly; }
             else if ("predictOwnShip".equals(key)) predictOwnShip = yes(value);
             else if ("autoJoin".equals(key)) autoJoin = yes(value);
             else if ("campaignLobby".equals(key)) campaignLobby = yes(value);

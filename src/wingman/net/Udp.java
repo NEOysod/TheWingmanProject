@@ -51,6 +51,10 @@ public final class Udp {
         private final LinkedBlockingQueue<DatagramPacket> out = new LinkedBlockingQueue<DatagramPacket>();
         private volatile boolean closed;
         public volatile long datagramsIn, datagramsOut, dropped;
+        /** Joiners connected by UDP alone (see ReliableUdp): their connections, on this same socket. */
+        final ReliableUdp.Listener streams = new ReliableUdp.Listener(new ReliableUdp.Wire() {
+            public void send(byte[] d, SocketAddress to) { queue(new DatagramPacket(d, d.length, to)); }
+        });
 
         Host(int port) throws IOException {
             socket = new DatagramSocket(port);
@@ -74,6 +78,7 @@ public final class Udp {
                     socket.receive(d);
                     int len = d.getLength();
                     if (len < HEAD) continue;
+                    if (ReliableUdp.ours(buf, len)) { NetStats.wireIn(len); streams.received(buf, len, d.getSocketAddress()); continue; }
                     HostSession.Player p = byToken.get(getLong(buf, 0));
                     if (p == null) continue; // not one of ours: no answer, no work
                     datagramsIn++;
@@ -153,7 +158,7 @@ public final class Udp {
             NetStats.sent(Msg.SNAPSHOT_D, data.length + pieces * (HEAD + 6));
         }
 
-        void close() { closed = true; try { socket.close(); } catch (RuntimeException ignored) {} }
+        void close() { closed = true; streams.close(); try { socket.close(); } catch (RuntimeException ignored) {} }
     }
 
     /** The joiner's end. */

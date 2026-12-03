@@ -110,6 +110,9 @@ public class InternalsCheck {
         hasField("TitleMenu", "com.fs.starfarer.title.TitleScreenState", "titleWidget", widget, false);
         hasMethod("TitleMenu hide", widget, "hide", "void");
         hasMethod("TitleMenu show", widget, "show", "void");
+        hasField("TitleMenu gameBusy", "com.fs.starfarer.title.TitleScreenState", "dialogType", "com.fs.starfarer.title.TitleScreenState$o", false);
+        hasField("TitleMenu gameBusy (codex)", "com.fs.starfarer.codex2.CodexDialog", "showing", "boolean", true);
+        hasMethod("TitleMenu fader", widget, "getFader", "com.fs.graphics.util.Fader");
         // TitleLauncher
         hasMethod("TitleLauncher missions", "com.fs.starfarer.loading.SpecStore", "Ò00000", "java.util.List");
         hasMethod("TitleLauncher mission id", "com.fs.starfarer.title.Object.N", "Õ00000", "java.lang.String");
