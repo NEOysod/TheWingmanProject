@@ -107,6 +107,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         int sysUses, sysUseCounted = -1, sysBurstCounted = -1, sysJumpCounted = -1; // its system's uses seen; the last one not to be judged by, or already credited
         float shieldRate;           // how fast the host's shield on it was turning (degrees/s, from its last two updates)
         float anglesAt = -100f;     // the host time of the turret angles held
+        float anglesClock = -100f;  // our battle time when they arrived (they were true then, the link's delay taken out)
         float setX, setY, setVx, setVy, setAt = -100f; // where and how fast we left it last frame (see Motion.shoved)
         boolean blinking;       // the host's teleporter system on this ship is running (its look is drawn here: see teleportLook)
         /** Whether the host's ship was overloaded in the update before, once one has been seen (a new overload is heard). */
@@ -1032,18 +1033,21 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /**
      * The host's turret angles for a ship have arrived (made at host time hostTime): how fast each was turning
      * since the last ones, so it is carried on between updates as a shield is. The same list again (nothing new):
-     * standing still.
+     * the host resends a turret only once it has turned 1.4° from what it last sent (see WingmanHostPlugin.TURRET_STEP),
+     * so each goes on turning as it was, up to that far (until Dec 4: stood still until the next change, which
+     * looked fine only while the host resent at 0.09°, a turret in nearly every update).
      */
-    private void noteTurrets(Puppet pp, short[] now, float hostTime) {
+    private void noteTurrets(Puppet pp, short[] now, float hostTime, float arrived) {
         try {
             short[] was = pp.angles;
+            if (was == now && pp.turretRate != null) return; // nothing new: carried on as it was
             float dt = hostTime - pp.anglesAt;
             if (pp.turretRate == null || pp.turretRate.length != now.length) pp.turretRate = new float[now.length];
             boolean usable = was != null && was != now && was.length == now.length && dt > 0.001f && dt < 0.5f;
             for (int i = 0; i < now.length; i++) {
                 pp.turretRate[i] = usable ? Math.max(-720f, Math.min(720f, shortestTurn(Snapshot.unpackTurret(was[i]), Snapshot.unpackTurret(now[i])) / dt)) : 0f;
             }
-            if (was != now) pp.anglesAt = hostTime;
+            if (was != now) { pp.anglesAt = hostTime; pp.anglesClock = arrived; }
         } catch (Throwable th) {
             pp.turretRate = null;
         }
@@ -2138,7 +2142,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     pp.track.push(snap.hostTime, st.x, st.y, st.vx, st.vy, clampAcc(st.ax, st.vx, st.vy), clampAcc(st.ay, st.vx, st.vy),
                             st.facing, st.angVel, st.angAcc);
                     if (st.weaponAngles != null) {
-                        noteTurrets(pp, st.weaponAngles, snap.hostTime);
+                        noteTurrets(pp, st.weaponAngles, snap.hostTime, now);
                         pp.angles = st.weaponAngles;
                     }
                     if (st.shots != null) {
@@ -5708,13 +5712,16 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         }
         short[] angles = pp.angles;
         float[] rates = pp.turretRate;
-        float turretAhead = Math.min(age, 0.06f); // carried on at the rate it was turning, for a little more than an update
+        // carried on at the rate it was turning since its angles arrived, by at most what the host lets one drift (1.4°)
+        float turretSince = Math.max(0f, Math.min(0.5f, clock - pp.anglesClock));
+        final float turretDrift = 360f * WingmanHostPlugin.TURRET_STEP / 65536f;
         float hull = ship.getFacing();
         for (int i = 0; i < pp.weapons.length; i++) {
             WeaponAPI w = pp.weapons[i];
             if (w == null || (inHand != null && inHand.contains(w))) continue;
             if (angles != null && i < angles.length) {
-                float angle = hull + Snapshot.unpackTurret(angles[i]) + (rates != null && i < rates.length ? rates[i] * turretAhead : 0f);
+                float ahead = rates != null && i < rates.length ? Math.max(-turretDrift, Math.min(turretDrift, rates[i] * turretSince)) : 0f;
+                float angle = hull + Snapshot.unpackTurret(angles[i]) + ahead;
                 w.setCurrAngle(pdAims.isEmpty() ? angle : aimAt(pp, i, w, angle));
             }
             boolean firing = i < 64 && ((t.firing >>> i) & 1L) != 0;

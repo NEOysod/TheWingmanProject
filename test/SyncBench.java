@@ -25,8 +25,15 @@ import wingman.net.*;
  * the host had them that much earlier; the delay is reported.
  */
 public class SyncBench {
-    /** Flux sent exactly (the host since 0.9.4); -Dbench.fluxBand=true: the old 1% band. */
-    static final boolean EXACT_FLUX = !Boolean.getBoolean("bench.fluxBand");
+    /**
+     * The host's choices, as now by default. -Dbench.tight=true: as the test builds between 0.9.4-beta and Dec 4 had
+     * them (every ship's flux exact, a turret resent after 0.09°, shields and missile headings held to 0.09°, every
+     * fighter in every update), which came to about twice the public build's upload in real battles.
+     */
+    static final boolean TIGHT = Boolean.getBoolean("bench.tight");
+    static final boolean EXACT_FLUX = TIGHT || Boolean.getBoolean("bench.exactFlux");
+    /** A turret is reported again once it has turned this far (65536ths of a turn) from what was last reported. */
+    static final int TURRET_STEP = TIGHT ? 16 : Integer.getInteger("bench.turretStep", 256);
 
     static final float DT = 1f / 60f;
 
@@ -42,7 +49,8 @@ public class SyncBench {
         boolean shield, guided;
         long firing;
         int weapons;
-        short[] angles;
+        short[] angles, told; // the turrets' angles, and as last reported by the host
+        float[] aim, aimRate;  // each turret's angle (degrees) and how fast it is turning while it tracks something
         byte[] totals;
         float tx, ty; // a missile's target point
         // what the joiner shows
@@ -58,6 +66,7 @@ public class SyncBench {
     }
 
     static Random rnd;
+    static { if (TIGHT || Boolean.getBoolean("bench.tightHeadings")) SnapshotCodec.headingBands(16, 16); }
     /** Joiner carries copies on along their acceleration (accel=1), or in a straight line (accel=0). */
     static boolean useAcc;
     /** 0 carry (the plain mode), 1 smooth corrections, 2 smooth corrections + jitter buffer. */
@@ -82,6 +91,9 @@ public class SyncBench {
             b.maxFlux = range(200, 600); b.weapons = 1 + rnd.nextInt(3);
         }
         b.angles = new short[b.weapons];
+        b.aim = new float[b.weapons];
+        b.aimRate = new float[b.weapons];
+        b.told = new short[b.weapons];
         b.totals = new byte[b.weapons];
         return b;
     }
@@ -139,7 +151,10 @@ public class SyncBench {
             for (int i = 0; i < b.weapons && i < 64; i++) {
                 if (rnd.nextFloat() < 0.01f) b.firing ^= 1L << i;
                 if ((b.firing & (1L << i)) != 0 && rnd.nextFloat() < 0.05f) b.totals[i]++;
-                if (rnd.nextFloat() < 0.05f) b.angles[i] += (short) (rnd.nextBoolean() ? 256 : -256); // (a 256th of a turn, as before)
+                // A turret tracks something (turning smoothly, up to 40°/s) or rests; it switches now and then.
+                if (rnd.nextFloat() < 0.01f) b.aimRate[i] = rnd.nextFloat() < 0.6f ? (rnd.nextFloat() * 2f - 1f) * 40f : 0f;
+                b.aim[i] += b.aimRate[i] * DT;
+                b.angles[i] = (short) Snapshot.packTurret(b.aim[i]);
             }
             if (rnd.nextFloat() < 0.003f) b.hull = Math.max(0.05f, b.hull - 0.01f);
         }
@@ -170,7 +185,11 @@ public class SyncBench {
                 st.netId = b.id; st.x = b.x; st.y = b.y; st.vx = b.vx; st.vy = b.vy; st.facing = b.facing; st.angVel = b.angVel;
                 st.hull = b.hull; st.cr = b.cr; st.flux = b.flux; st.hardFlux = b.hardFlux;
                 st.flags = b.shield ? Snapshot.F_DEFENSE : 0; st.shieldFacing = b.shieldFacing; st.firing = b.firing;
-                st.weaponAngles = b.angles.clone(); st.shotTotals = b.totals.clone();
+                // as the host does: the angles last reported stand until one turret has moved beyond the step
+                boolean moved = false;
+                for (int i = 0; i < b.angles.length && !moved; i++) { int d = (b.angles[i] - b.told[i]) & 0xFFFF; moved = d > TURRET_STEP && d < 65536 - TURRET_STEP; }
+                if (moved) b.told = b.angles.clone();
+                st.weaponAngles = b.told; st.shotTotals = b.totals.clone();
                 st.fluxStep = EXACT_FLUX ? 0f : Math.max(5f, b.maxFlux * 0.01f);
                 s.ships.add(st);
             }

@@ -554,7 +554,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanHostPlugin.class).info("Wingman traffic (host, " + session.getPlayers().size() + " joined, " + ships
                         + " ships, " + fighters + " fighters, " + missilesById.size() + " missiles, " + rate + " of " + cfg.snapshotRate
                         + " updates/s, " + pc[2] + " ship/missile states left out as guessed right so far, " + aimChanges + " point defense aims sent, "
-                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic);
+                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic + sentWhyReport());
                 String limits = session.describeLimitsNow();
                 if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
                 String agent = AgentGate.report();
@@ -1563,7 +1563,30 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private boolean fogBroken;
-    private int trimmed, scriptEnds;
+    private int trimmed, scriptEnds, halved;
+    /** A turret moved by more than this (65536ths of a turn) sends its ship again. */
+    static final int TURRET_STEP = 256;
+    /** Why each ship state went out (see SENT_WHY), for the traffic line: what the upload goes on. */
+    private final int[] sentWhy = new int[11];
+    private static final String[] SENT_WHY = { "new or in full", "flown by a player", "turrets turned", "firing", "hit",
+            "state or system changed", "once a second anyway", "moved off its guess", "flux", "shield turned",
+            "nothing new (send everything on; left out by the packer if guessed right)" };
+
+    /** The reasons ship states went out since the last call, most first, and the counts started over. */
+    private String sentWhyReport() {
+        int total = 0;
+        for (int v : sentWhy) total += v;
+        if (total == 0) return "";
+        Integer[] order = new Integer[sentWhy.length];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return sentWhy[b] - sentWhy[a]; } });
+        StringBuilder b = new StringBuilder("; ship states sent " + total + " (fighters held to every other update " + halved + "), because: ");
+        for (int k = 0; k < order.length && sentWhy[order[k]] > 0; k++)
+            b.append(k == 0 ? "" : ", ").append(SENT_WHY[order[k]]).append(' ').append(Math.round(100f * sentWhy[order[k]] / total)).append('%');
+        java.util.Arrays.fill(sentWhy, 0);
+        halved = 0;
+        return b.toString();
+    }
 
     /** True if nobody on the players' side can see it: it is in the fog of war, so on nobody's radar. */
     private boolean unseen(com.fs.starfarer.api.combat.CombatEntityAPI e, Sent last) {
@@ -1685,10 +1708,12 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 }
             }
 
-            // How the packer may treat it: a ship a player flies goes exactly. Flux goes exactly for every ship
-            // (until 0.9.4 only once the bar had moved by a hundredth: a saving bandwidth no longer needs).
+            // How the packer may treat it: a ship a player flies goes exactly; for the rest, flux is only sent once
+            // the bar has moved by a hundredth. (The test builds after 0.9.4-beta sent every ship's flux exactly: a
+            // ship's flux moves nearly every frame in a fight, so no ship could be left out of an update as guessed
+            // right any more, and a big battle came to about twice the upload; far-away players fell seconds behind.)
             st.exact = flown.contains(id);
-            st.fluxStep = 0f;
+            st.fluxStep = st.exact ? 0f : Math.max(5f, s.getMaxFlux() * 0.01f);
             int hull = Math.round(Snapshot.clamp(st.hull, 0f, 1f) * 65535f), cr = Math.round(Snapshot.clamp(st.cr, 0f, 1f) * 200f);
             Sent last = sentShips.get(id);
             // A system starting or stopping, or a change of state, is when a ship's stats move: have them looked at now.
@@ -1703,24 +1728,37 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 trimmed++;
                 continue;
             }
-            // (Fighters went out in every other update until 0.9.4, to save bandwidth; now in every one, as ships.)
+            // Fighters are the bulk of what is on the field, and a joiner eases each one along between updates
+            // anyway: they go out in every other update (half of them in each, so the load is even). One that
+            // fires or is hit is not made to wait. (So in 0.9.4-beta; the test builds after it sent every one.)
+            if (!full && !cfg.sendEverything && last != null && s.isFighter() && ((tick + id) & 1) == 1 && st.firing == 0L && !last.fired && hull == last.hull) {
+                halved++;
+                continue;
+            }
             boolean aimed = last == null || last.angles == null || last.angles.length != n || tick - last.anglesTick >= refresh * 4
                     || (last.hidden && !hidden);
-            // A turret that has turned by more than 0.09° (16 of 65536 steps; until 0.9.4, two steps of 256: 2.8°)
+            // A turret that has turned by more than 1.4° (256 of 65536 steps). The joiner carries each turret on at
+            // the rate it was turning, so this is what it may drift by. (0.9.4-beta: 2.8°; the test builds after it:
+            // 0.09°, so every turret tracking something sent its ship in nearly every update.)
             for (int i = 0; !aimed && i < n; i++) {
                 int d = (angles[i] - last.angles[i]) & 0xFFFF;
-                if (d > 16 && d < 65536 - 16) aimed = true;
+                if (d > TURRET_STEP && d < 65536 - TURRET_STEP) aimed = true;
             }
-            boolean send = full || cfg.sendEverything || last == null || aimed || flown.contains(id) || tick - last.tick >= refresh
-                    || st.firing != 0L || last.fired || hull != last.hull || cr != last.cr || st.flags != last.flags || systems != last.systems
-                    || strayed(last, st.x, st.y, st.facing, 1.5f, 1f);
-            if (!send) {
-                // Any change of flux (until 0.9.4, only a hundredth of the bar), and a shield turned by 0.1° (was 3°).
-                send = Math.abs(st.flux - last.flux) >= 0.5f || Math.abs(st.hardFlux - last.hardFlux) >= 0.5f
-                        || (st.flux <= 0f) != (last.flux <= 0f)
-                        || (defense && shield != null && Math.abs(turn(last.shieldFacing, st.shieldFacing)) > 0.1f);
-            }
+            // Why it would go (for the traffic line), the first reason that holds.
+            float fstep = st.exact ? 0.5f : st.fluxStep;
+            boolean fluxMoved = last != null && (Math.abs(st.flux - last.flux) >= fstep || Math.abs(st.hardFlux - last.hardFlux) >= fstep
+                    || (st.flux <= 0f) != (last.flux <= 0f));
+            // a shield turned by 2° (0.9.4-beta: 3°; the test builds after it: 0.1°)
+            boolean shieldMoved = last != null && defense && shield != null && Math.abs(turn(last.shieldFacing, st.shieldFacing)) > 2f;
+            int why = full || last == null ? 0 : flown.contains(id) ? 1 : aimed ? 2 : st.firing != 0L || last.fired ? 3
+                    : hull != last.hull || cr != last.cr ? 4 : st.flags != last.flags || systems != last.systems ? 5 : tick - last.tick >= refresh ? 6
+                    : strayed(last, st.x, st.y, st.facing, 1.5f, 1f) ? 7 : fluxMoved ? 8 : shieldMoved ? 9 : 10;
+            // (Flux: moved by a hundredth of the bar, or reached or left zero. The test builds after 0.9.4-beta sent
+            // any change at all.) With "send everything" on, every ship goes to the packer, which still leaves out
+            // one whose every value is where the joiner's guess puts it.
+            boolean send = why < 10 || cfg.sendEverything;
             if (!send) continue;
+            sentWhy[why]++;
             if (last == null) { last = new Sent(); sentShips.put(id, last); }
             if (aimed || full) {
                 short[] copy = new short[n];
@@ -1778,7 +1816,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             boolean revealed = last != null && last.hidden && !hidden;
             // A rocket flying straight needs no updates at all; one that is steering gets them as it turns.
             if (!full && !cfg.sendEverything && !revealed && last != null && tick - last.tick < refresh * 2 && ms.flags == last.flags
-                    && !strayed(last, ms.x, ms.y, ms.facing, 3f, 0.5f) // heading: 0.5° (was 4°)
+                    && !strayed(last, ms.x, ms.y, ms.facing, 3f, 3f) // heading: 3° (0.9.4-beta 4°, the test builds after it 0.5°)
                     // its flight clock normally just runs on; a script that winds it back or forward is news
                     && Math.abs(last.flight + (gameClock - last.time) - ms.flightTime) < 0.25f) continue;
             if (last == null) { last = new Sent(); sentMissiles.put(id, last); }

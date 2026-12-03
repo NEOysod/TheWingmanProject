@@ -32,20 +32,23 @@ final class HostExtras implements DamageTakenModifier {
     private boolean statsBroken, notesBroken, hurtsBroken, listening;
     private long lastStats, lastNotes, lastHurts;
     /**
-     * How often each goes (ms). Until 0.9.4, to save bandwidth: damage reports and stats 4 a second, script values 2
-     * (each ship every other pass). Now: damage reports with every update; stats with every update for a ship whose
-     * stats are changing (a system running, a state changing, flown, or changed within the last second), the rest
-     * once a second in turns; script values 15 a second, every ship each pass.
+     * How often each goes (ms). In 0.9.4-beta, to save bandwidth: damage reports and stats 4 a second, script values
+     * 2 (each ship every other pass). The test builds after it sent stats 30 a second and script values 15: with the
+     * other refinements of that time, a big battle came to about twice the public build's upload, more than a
+     * far-away player's link carries (their battle fell seconds behind). Now: damage reports with every update (a
+     * hit shows at once); stats 10 a second for a ship whose stats are changing (a system running, a state changing,
+     * flown, or changed within the last second), the rest once a second in turns; script values 4 a second.
      */
-    static final long HURTS_MS = 33, STATS_MS = 33, NOTES_MS = 66;
+    static final long HURTS_MS = 33, STATS_MS = 100, NOTES_MS = 250;
     /** Stats passes between two looks at a ship with nothing going on (once a second at STATS_MS). */
-    static final int STATS_IDLE_EVERY = 30;
+    static final int STATS_IDLE_EVERY = 10;
     /**
      * A script value changing at every look for this many looks running is a timer, left alone (1.5 s at NOTES_MS).
+     * (At 66 ms this was 23 looks.)
      * Protocol 64 looked 15 times as often and kept 6 s: for those first 6 s a timer the joiner's copy of the script
      * keeps for itself was overwritten 15 times a second with one a round trip old, and jumped about.
      */
-    static final int RESTLESS_LOOKS = 23;
+    static final int RESTLESS_LOOKS = 6;
     /** Ships whose stats changed lately, and until when they count as changing (System.currentTimeMillis()). */
     private final Map<Integer, Long> statsChanging = new HashMap<Integer, Long>();
     private final Map<Integer, float[]> sentStats = new HashMap<Integer, float[]>();

@@ -153,8 +153,14 @@ public final class SnapshotCodec {
     private static final int SHIP_WRAP = 3, SHIP_WRAP_MASK = 0xFFFF, MISSILE_WRAP = 5, MISSILE_WRAP_MASK = 0xFFFF;
     /** How far a value may sit from the truth before it is worth sending (in each field's own steps). Flux has its own rule. */
     // (shield and missile heading in 65536ths since protocol 64: 16 is 0.09°, as for a ship's heading)
-    private static final int[] SHIP_BAND = { 0, 8, 8, 16, 4, 4, 3, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0 };
-    private static final int[] MISSILE_BAND = { 0, 8, 8, 4, 4, 16, 3, 2 };
+    // Shield facing (ships' field 9) and missile heading (missiles' field 5) may sit 1.4° (256 of 65536 steps) from
+    // the guess, as in 0.9.4-beta (then one step of 256). Protocol 64 held them to 0.09°, so a shield that was up
+    // and turning, or a missile steering, sent its ship or missile in nearly every update.
+    static final int[] SHIP_BAND = { 0, 8, 8, 16, 4, 4, 3, 0, 0, 256, 0, 0, 0, 0, 0, 0, 0 };
+    static final int[] MISSILE_BAND = { 0, 8, 8, 4, 4, 256, 3, 2 };
+
+    /** For the bandwidth benchmark (test/SyncBench): how far a shield and a missile's heading may sit from the guess. */
+    public static void headingBands(int shield, int missile) { SHIP_BAND[9] = shield; MISSILE_BAND[5] = missile; }
 
     /** The shortest way round from one heading to another, for a field that wraps. */
     private static int around(int diff, int wrapMask) {
