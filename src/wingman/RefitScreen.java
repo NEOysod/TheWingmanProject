@@ -65,6 +65,10 @@ final class RefitScreen {
    static final float ZOOM_MIN = 0.5f, ZOOM_MAX = 3f;
    private static final int B_ZOOM_OUT = 25, B_ZOOM_IN = 26, B_ZOOM_FIT = 27;
    private static final int B_NAME = 23, B_NAME_BACK = 24;
+   /** Typing the officer's first (1) or last (2) name; the portrait page shown. */
+   private int typingOfficer;
+   private int portraitPage = -1;
+   private static final int B_FIRST = 28, B_LAST = 29, B_PORTRAIT = 30, B_PORT_PREV = 31, B_PORT_NEXT = 32, B_OFFICER_BACK = 33;
    private boolean typingSearch;
    private String search = "";
    private String tab = "";
@@ -206,6 +210,8 @@ final class RefitScreen {
       this.cardScroll = 0;
       this.typingNote = false;
       this.typingName = false;
+      this.typingOfficer = 0;
+      this.portraitPage = -1;
       this.tab = "";
    }
 
@@ -216,6 +222,7 @@ final class RefitScreen {
       this.status = "";
       this.typingNote = false;
       this.typingName = false;
+      this.typingOfficer = 0;
    }
 
    void onResult(RefitResult var1) {
@@ -934,7 +941,7 @@ final class RefitScreen {
       } else if (var1.kind == GROUPS) {
          return this.req.groups != null && this.data.groups != null && !RefitData.sameGroups(this.req.groups, this.data.groups);
       } else {
-         return var1.kind == 6 ? !this.req.note.isEmpty() || this.renaming() : false;
+         return var1.kind == 6 ? !this.req.note.isEmpty() || this.renaming() || this.officerChanged() : false;
       }
    }
 
@@ -1003,8 +1010,9 @@ final class RefitScreen {
    private int trySend() {
       RefitPlan var1 = this.plan();
       this.saveDraft();
-      if (var1.isEmpty() && this.renaming()) {
+      if (var1.isEmpty() && (this.renaming() || this.officerChanged())) {
          this.typingName = false;
+         this.typingOfficer = 0;
          return 2; // a new name alone: the host takes it anywhere, no market needed
       } else if (var1.isEmpty()) {
          this.status = "Nothing is changed yet.";
@@ -1049,6 +1057,23 @@ final class RefitScreen {
       } else if (var3 && var1 == 33) {
          this.typingSearch = true;
          this.typingNote = false;
+         return 0;
+      } else if (this.typingOfficer != 0) {
+         String cur = this.typingOfficer == 1 ? this.req.officerFirst : this.req.officerLast;
+         if (var1 == 1 || var1 == 28 || var1 == 156) {
+            this.typingOfficer = 0;
+            this.req.officerFirst = RefitRequest.cleanName(this.req.officerFirst);
+            this.req.officerLast = RefitRequest.cleanName(this.req.officerLast);
+            return 0;
+         } else if (var1 == 15) { // Tab: first <-> last
+            this.typingOfficer = 3 - this.typingOfficer;
+            return 0;
+         } else if (var1 == 14) {
+            if (!cur.isEmpty()) cur = cur.substring(0, cur.length() - 1);
+         } else if (var2 >= ' ' && var2 != 127 && cur.length() < RefitRequest.MAX_NAME) {
+            cur = cur + var2;
+         }
+         if (this.typingOfficer == 1) this.req.officerFirst = cur; else this.req.officerLast = cur;
          return 0;
       } else if (this.typingName) {
          if (var1 == 1 || var1 == 28 || var1 == 156) {
@@ -1217,13 +1242,39 @@ final class RefitScreen {
                         case 11:
                            this.typingNote = true;
                            this.typingName = false;
+                           this.typingOfficer = 0;
                            this.typingSearch = false;
                            return 0;
                         case B_NAME:
                            if (this.req.shipName.isEmpty()) this.req.shipName = this.data.shipName;
+                           this.typingOfficer = 0;
                            this.typingName = true;
                            this.typingNote = false;
                            this.typingSearch = false;
+                           return 0;
+                        case B_FIRST:
+                        case B_LAST:
+                           if (this.req.officerFirst.isEmpty()) this.req.officerFirst = this.data.officerFirst;
+                           if (this.req.officerLast.isEmpty()) this.req.officerLast = this.data.officerLast;
+                           this.typingOfficer = var5.index == B_FIRST ? 1 : 2;
+                           this.typingName = false;
+                           this.typingNote = false;
+                           this.typingSearch = false;
+                           return 0;
+                        case B_PORTRAIT:
+                           this.req.officerPortrait = var5.id.equals(this.data.officerPortrait) ? "" : var5.id;
+                           return 0;
+                        case B_PORT_PREV:
+                           this.portraitPage--;
+                           return 0;
+                        case B_PORT_NEXT:
+                           this.portraitPage++;
+                           return 0;
+                        case B_OFFICER_BACK:
+                           this.req.officerFirst = "";
+                           this.req.officerLast = "";
+                           this.req.officerPortrait = "";
+                           this.typingOfficer = 0;
                            return 0;
                         case B_ZOOM_OUT:
                            this.zoomBy(1f / 1.25f);
@@ -1479,6 +1530,9 @@ final class RefitScreen {
                - 12.0F;
          }
 
+         if (this.shipFor != var7) { this.shipFor = var7; this.statsKey = ""; } // (its officer's skills count in the pop-ups)
+         this.workStats();
+         Tips.ship(this.effectsShip);
          this.ship(var12, var7, var16, var15, var24, var10, var21, var18);
          this.tiles(var15, var12, var11, var25, Style.section("Loadout", var25, var10, var22) - 4.0F, var22, var18);
          if (this.savedView) {
@@ -2019,6 +2073,80 @@ final class RefitScreen {
    private boolean renaming() {
       return this.req != null && this.data != null && !this.data.shipName.isEmpty() && !RefitRequest.cleanName(this.req.shipName).isEmpty()
          && !RefitRequest.cleanName(this.req.shipName).equals(this.data.shipName);
+   }
+
+   /**
+    * The ship's officer: first and last name to type, and a strip of portraits (every faction's) to pick from, a page
+    * at a time. Sent as the ship's name is: with the refit, or alone (no market needed); the host's rules for refits
+    * decide. Returns where it ends.
+    */
+   private float officerEditor(float x, float y, float w, String font) {
+      y = Style.section("Officer", x, y, w) - 6.0F;
+      float half = (w - 8.0F) / 2.0F;
+      for (int i = 0; i < 2; i++) {
+         boolean first = i == 0;
+         float fx = x + i * (half + 8.0F);
+         boolean typing = this.typingOfficer == (first ? 1 : 2);
+         String asked = first ? this.req.officerFirst : this.req.officerLast, now = first ? this.data.officerFirst : this.data.officerLast;
+         String shown = typing || !asked.isEmpty() ? asked : now;
+         boolean on = LobbyScreen.inside(fx, y - 34.0F, half, 34.0F);
+         LobbyScreen.fill(fx, y - 34.0F, half, 34.0F, typing ? TILE_MARKED : (on ? TILE_OVER : TILE));
+         LobbyScreen.outline(fx, y - 34.0F, half, 34.0F, typing ? CYAN : LobbyScreen.LINE);
+         boolean changed = !asked.isEmpty() && !RefitRequest.cleanName(asked).equals(now);
+         this.ui.text((shown.isEmpty() && !typing ? (first ? "First name" : "Last name") : shown) + (typing ? "_" : ""), font,
+            shown.isEmpty() && !typing ? Panel.DIM : changed ? Panel.WARN : Panel.TEXT, fx + 8.0F, y - 8.0F, half - 16.0F);
+         this.hits.add(new RefitScreen.Hit(fx, y - 34.0F, half, 34.0F, 4, first ? B_FIRST : B_LAST, ""));
+      }
+      y -= 42.0F;
+      // portraits: as many as fit in a row, the officer's own first; < > for more pages
+      List<String> all = portraits();
+      String picked = this.req.officerPortrait.isEmpty() ? this.data.officerPortrait : this.req.officerPortrait;
+      float cell = 46.0F, gap = 4.0F, arrow = 24.0F;
+      int per = Math.max(1, (int) ((w - 2.0F * (arrow + gap) + gap) / (cell + gap)));
+      int pages = Math.max(1, (all.size() + per - 1) / per);
+      if (this.portraitPage < 0) this.portraitPage = Math.max(0, all.indexOf(picked)) / per; // (opens on the page with theirs)
+      this.portraitPage = Math.max(0, Math.min(pages - 1, this.portraitPage));
+      this.button(x, y - cell, arrow, cell, "<", this.portraitPage > 0 ? Panel.TEXT : Panel.DIM, this.portraitPage > 0, B_PORT_PREV);
+      float px = x + arrow + gap;
+      for (int i = this.portraitPage * per; i < Math.min(all.size(), (this.portraitPage + 1) * per); i++) {
+         String path = all.get(i);
+         boolean on = LobbyScreen.inside(px, y - cell, cell, cell), sel = path.equals(picked);
+         LobbyScreen.fill(px, y - cell, cell, cell, sel ? TILE_MARKED : (on ? TILE_OVER : TILE));
+         SpriteAPI sp = LobbyScreen.sprite(path);
+         if (sp != null) {
+            sp.setSize(cell - 4.0F, cell - 4.0F);
+            sp.setAlphaMult(1.0F);
+            sp.renderAtCenter(px + cell / 2.0F, y - cell / 2.0F);
+         }
+         LobbyScreen.outline(px, y - cell, cell, cell, sel ? (path.equals(this.data.officerPortrait) ? CYAN : Panel.WARN) : LobbyScreen.LINE);
+         this.hits.add(new RefitScreen.Hit(px, y - cell, cell, cell, 4, B_PORTRAIT, path));
+         px += cell + gap;
+      }
+      this.button(x + w - arrow, y - cell, arrow, cell, ">", this.portraitPage < pages - 1 ? Panel.TEXT : Panel.DIM, this.portraitPage < pages - 1, B_PORT_NEXT);
+      y -= cell + 6.0F;
+      y = this.ui.text("Portraits " + (this.portraitPage + 1) + " of " + pages + (this.officerChanged() ? ".  Sent with the refit, or alone with SEND." : ".  Pick one, or type a name."),
+            font, Panel.DIM, x, y, w) - 4.0F;
+      if (this.officerChanged()) {
+         this.button(x, y - 30.0F, 110.0F, 30.0F, "KEEP OLD", Panel.WARN, true, B_OFFICER_BACK);
+         y -= 38.0F;
+      }
+      return y;
+   }
+
+   /** True if a new name or portrait for the ship's officer is chosen (one the host would take). */
+   private boolean officerChanged() {
+      if (this.req == null || this.data == null || !this.data.officerEditable()) return false;
+      String f = RefitRequest.cleanName(this.req.officerFirst), l = RefitRequest.cleanName(this.req.officerLast);
+      return !f.isEmpty() && !f.equals(this.data.officerFirst) || !l.isEmpty() && !l.equals(this.data.officerLast)
+         || !this.req.officerPortrait.isEmpty() && !this.req.officerPortrait.equals(this.data.officerPortrait);
+   }
+
+   private static List<String> portraitList;
+
+   /** Every portrait in this game (each faction's, men and women), in a steady order; the host takes only those it has too. */
+   static List<String> portraits() {
+      if (portraitList == null) portraitList = new ArrayList<String>(FriendRefit.allPortraits());
+      return portraitList;
    }
 
    private boolean hullBuiltIn(String id) {
@@ -2571,6 +2699,7 @@ final class RefitScreen {
                   }
                   var9 -= 6.0F;
                }
+               if (this.data.officerEditable()) var9 = this.officerEditor(var4, var9, var6, var8) - 6.0F;
                var9 = Style.section("Note to the host", var4, var9, var6) - 6.0F;
                boolean var10 = LobbyScreen.inside(var4, var9 - 60.0F, var6, 60.0F);
                LobbyScreen.fill(var4, var9 - 60.0F, var6, 60.0F, this.typingNote ? TILE_MARKED : (var10 ? TILE_OVER : TILE));
@@ -3057,7 +3186,31 @@ final class RefitScreen {
         for (Map.Entry<String, String> e : data.fixedWeapons.entrySet()) if (!withFixed.containsKey(e.getKey())) withFixed.put(e.getKey(), e.getValue());
         statsNow = LoadoutStats.of(data.hullId, withFixed, wings, mods, sMods, data.permaMods, req.vents, req.caps);
         statsKey = key;
+        // the same, for the pop-ups over hull mods and skills (what each changes on this ship), with the officer's skills
+        ShipEffects.Ship e = new ShipEffects.Ship();
+        e.hullId = data.hullId;
+        e.hullSize = data.hullSize;
+        e.weapons.putAll(withFixed);
+        e.wings.addAll(wings);
+        e.mods.addAll(mods);
+        e.sMods.addAll(sMods);
+        e.perma.addAll(data.permaMods);
+        e.vents = req.vents;
+        e.caps = req.caps;
+        if (shipFor != null && shipFor.id.equals(data.memberId)) {
+            for (String sk : shipFor.skills) {
+                int c = sk.lastIndexOf(':');
+                int level = 1;
+                try { level = Integer.parseInt(sk.substring(c + 1)); } catch (Throwable t) { /* 1 */ }
+                e.skills.put(c < 0 ? sk : sk.substring(0, c), level);
+            }
+        }
+        effectsShip = e;
     }
+
+    /** This ship as the pop-ups see it (see workStats), and the lobby's card of it (for its officer's skills). */
+    private ShipEffects.Ship effectsShip;
+    private Roster.Member shipFor;
 
 
     /** The loadout's numbers, two to a line, each with how much the plan changes it. */

@@ -67,6 +67,14 @@ and in a campaign friends can connect as soon as you load your save, while you a
    paid, story points spent. Whether a hull mod suits the ship is for you to judge.
    **Weapon groups:** set them on the WEAPON GROUPS row, then press **SET GROUPS NOW**: they go on your ship at
    once, docked or not, with no yes from the host needed. (Or leave them in your plan and they go with your refit.)
+   **Names and portrait:** under NAME AND NOTE you can rename your ship and its officer and pick the officer's
+   portrait from every faction's. They go with your refit, or alone with SEND (no market needed); the host's
+   refit rules decide (trusted: at once; otherwise the host accepts).
+   **What things really do:** hover a hull mod (fitted or in the add list) or an officer's skill (on the ship card
+   or a level-up card): below its description is what it changes on your ship, each number before and after, and
+   what building it in as an S-mod would add. Effects that only act in battle can't be shown there.
+   **Arcs and zoom:** point at a slot ring to see its firing arc out to its weapon's range; zoom the ship with the
+   mouse wheel or the - / + buttons.
    **Refit in the game's own screen:** on your ship's refit page press **G**, leave CO-OP (Esc), open Missions >
    **Wingman: Refit**, click the ship and choose Refit. Refit as in single player, then go back to CO-OP: your
    changes are on the refit page, ready to check and send. (Don't start that mission; if you do, it ends at once.)

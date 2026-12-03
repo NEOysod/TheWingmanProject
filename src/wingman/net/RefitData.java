@@ -102,6 +102,9 @@ public final class RefitData {
     public boolean liveGroups;
     /** The ship's name now (an older host sends none: "", and the joiner can't rename). */
     public String shipName = "";
+    /** The ship's officer, if the joiner may rename them and change their portrait (else all ""): first and last name, portrait. */
+    public String officerFirst = "", officerLast = "", officerPortrait = "";
+    public boolean officerEditable() { return !officerPortrait.isEmpty() || !officerFirst.isEmpty() || !officerLast.isEmpty(); }
     /**
      * Weapons the joiner can group but not change, by slot: those in built-in slots, including ones a hull mod or
      * the variant put there rather than the hull's own list (a modded ship's built-in gun). Empty from an older host.
@@ -338,7 +341,12 @@ public final class RefitData {
                     o.writeUTF(e.getValue());
                 }
             }
-            if (groups != null) o.writeUTF(cap(shipName, 64)); // then the ship's name
+            if (groups != null) { // then the ship's name, and its officer's
+                o.writeUTF(cap(shipName, 64));
+                o.writeUTF(cap(officerFirst, 64));
+                o.writeUTF(cap(officerLast, 64));
+                o.writeUTF(cap(officerPortrait, 200));
+            }
 
         } catch (IOException ex) { throw new IllegalStateException(ex); }
         return w.done();
@@ -444,6 +452,11 @@ public final class RefitData {
             }
         }
         if (in.remaining() > 0) d.shipName = RefitRequest.cleanName(in.readUTF());
+        if (in.remaining() > 0) {
+            d.officerFirst = RefitRequest.cleanName(in.readUTF());
+            d.officerLast = RefitRequest.cleanName(in.readUTF());
+            d.officerPortrait = RefitRequest.cleanPortrait(in.readUTF());
+        }
         return d;
     }
 

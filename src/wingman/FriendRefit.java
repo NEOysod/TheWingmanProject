@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.fs.starfarer.api.Global;
+import com.fs.starfarer.api.characters.PersonAPI;
 import com.fs.starfarer.api.campaign.CampaignFleetAPI;
 import com.fs.starfarer.api.campaign.CargoAPI;
 import com.fs.starfarer.api.campaign.CargoStackAPI;
@@ -280,6 +281,14 @@ final class FriendRefit {
         d.market = market == null ? "" : market.getName() == null || market.getName().isEmpty() ? "this market" : market.getName();
         d.memberId = m.getId();
         try { d.shipName = m.getShipName() == null ? "" : m.getShipName(); } catch (Throwable t) { /* none */ }
+        PersonAPI eo = editableOfficer(m);
+        if (eo != null) {
+            try {
+                d.officerFirst = eo.getName().getFirst() == null ? "" : eo.getName().getFirst();
+                d.officerLast = eo.getName().getLast() == null ? "" : eo.getName().getLast();
+                d.officerPortrait = eo.getPortraitSprite() == null ? "" : eo.getPortraitSprite();
+            } catch (Throwable t) { /* not editable */ }
+        }
         d.hullId = m.getHullId() == null ? "" : m.getHullId();
         d.hullSize = String.valueOf(m.getHullSpec().getHullSize());
         try { d.opMax = m.getHullSpec().getOrdnancePoints(stats); } catch (Throwable t) { d.opMax = m.getHullSpec().getOrdnancePoints(null); }
@@ -738,8 +747,8 @@ final class FriendRefit {
             boolean again = pending.remove(p.id) != null;
             if (p.trustedRefits) { rename(pd); return; }
             pending.put(p.id, pd);
-            send(p, new RefitResult(RefitResult.RECEIVED, "The host has your new name for " + pd.ship + (again ? " (it replaces what you sent before)" : "") + " and will accept or deny it."));
-            CampaignLobby.say("Co-op: " + p.name + " wants to rename " + pd.ship + " to " + r.shipName + ". " + Keys.name("friendRefits") + " to look at it.");
+            send(p, new RefitResult(RefitResult.RECEIVED, "The host has your new names for " + pd.ship + (again ? " (they replace what you sent before)" : "") + " and will accept or deny them."));
+            CampaignLobby.say("Co-op: " + p.name + " wants to rename " + renamesWhat(pd) + " (" + pd.ship + "). " + Keys.name("friendRefits") + " to look at it.");
             return;
         }
         if (pd.plan.isEmpty()) {
@@ -934,18 +943,71 @@ final class FriendRefit {
         send(pd.player, new RefitResult(RefitResult.DENIED, "The host denied your refit of " + pd.ship + "."));
     }
 
-    /**
-     * The host accepts a request: checked once more, then done as the game's refit and market screens would do it.
-     * Returns null when done, else what stopped it (the joiner is told too).
-     */
-    /** True if the request gives the ship a name it doesn't have. */
+    /** True if the request gives the ship a name it doesn't have, or its officer a new name or portrait. */
     static boolean renames(Pending pd) {
-        if (pd.request.shipName.isEmpty()) return false;
         FleetMemberAPI m = member(pd.request.memberId);
-        return m != null && !pd.request.shipName.equals(m.getShipName());
+        if (m == null) return false;
+        if (!pd.request.shipName.isEmpty() && !pd.request.shipName.equals(m.getShipName())) return true;
+        PersonAPI o = editableOfficer(m);
+        if (o == null || !pd.request.officerChange()) return false;
+        RefitRequest r = pd.request;
+        return (!r.officerFirst.isEmpty() && !r.officerFirst.equals(o.getName().getFirst())) || (!r.officerLast.isEmpty() && !r.officerLast.equals(o.getName().getLast()))
+                || (!r.officerPortrait.isEmpty() && !r.officerPortrait.equals(o.getPortraitSprite()) && portraitKnown(r.officerPortrait));
     }
 
-    /** The request's new name put on its ship (allowed as its refit is), the player told; null if done, else why not. */
+    /** What the request renames, in words ("" if nothing): "the ship to X; the officer to Y; a new portrait". */
+    static String renamesWhat(Pending pd) {
+        FleetMemberAPI m = member(pd.request.memberId);
+        if (m == null) return "";
+        RefitRequest r = pd.request;
+        StringBuilder sb = new StringBuilder();
+        if (!r.shipName.isEmpty() && !r.shipName.equals(m.getShipName())) sb.append("the ship to ").append(r.shipName);
+        PersonAPI o = editableOfficer(m);
+        if (o != null) {
+            String first = r.officerFirst.isEmpty() ? o.getName().getFirst() : r.officerFirst, last = r.officerLast.isEmpty() ? o.getName().getLast() : r.officerLast;
+            if (!first.equals(o.getName().getFirst()) || !last.equals(o.getName().getLast()))
+                sb.append(sb.length() == 0 ? "" : "; ").append("its officer ").append(o.getNameString()).append(" to ").append((first + " " + last).trim());
+            if (!r.officerPortrait.isEmpty() && !r.officerPortrait.equals(o.getPortraitSprite()) && portraitKnown(r.officerPortrait))
+                sb.append(sb.length() == 0 ? "" : "; ").append("a new portrait for the officer");
+        }
+        return sb.toString();
+    }
+
+    /** The ship's officer, if a joiner may rename them (a real officer: not the host, not an AI core); else null. */
+    static PersonAPI editableOfficer(FleetMemberAPI m) {
+        try {
+            PersonAPI c = m.getCaptain();
+            if (c == null || c.isDefault() || c.isPlayer() || c.isAICore()) return null;
+            return c;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static java.util.Set<String> portraits;
+
+    /** Every portrait the game has: each faction's, men and women. */
+    static java.util.Set<String> allPortraits() {
+        if (portraits != null) return portraits;
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        try {
+            for (com.fs.starfarer.api.campaign.FactionSpecAPI f : Global.getSettings().getAllFactionSpecs()) {
+                try { out.addAll(f.getMalePortraits().getItems()); } catch (Throwable t) { /* none */ }
+                try { out.addAll(f.getFemalePortraits().getItems()); } catch (Throwable t) { /* none */ }
+            }
+        } catch (Throwable t) { /* the lists below */ }
+        java.util.Iterator<String> it = out.iterator();
+        while (it.hasNext()) { String s = it.next(); if (s == null || RefitRequest.cleanPortrait(s).isEmpty()) it.remove(); }
+        portraits = out;
+        return out;
+    }
+
+    static boolean portraitKnown(String p) { return allPortraits().contains(p); }
+
+    /**
+     * The request's new names (ship, officer) and portrait put in place (allowed as its refit is), the player told;
+     * null if done, else why not. Needs no market.
+     */
     static String rename(Pending pd) {
         WingmanConfig cfg = WingmanConfig.load();
         String why = refusal(pd.player, pd.request.memberId, cfg);
@@ -956,15 +1018,36 @@ final class FriendRefit {
             send(pd.player, new RefitResult(RefitResult.REFUSED, "Can't rename: " + why + "."));
             return why;
         }
-        String old = m.getShipName();
-        m.setShipName(pd.request.shipName);
+        String what = renamesWhat(pd);
+        applyNames(pd.player.name, m, pd.request);
         pending.remove(pd.player.id);
-        Global.getLogger(FriendRefit.class).info("Wingman: " + pd.player.name + " renamed " + old + " to " + pd.request.shipName);
-        CampaignLobby.say("Co-op: " + pd.player.name + " renamed " + old + " to " + pd.request.shipName + ".");
-        send(pd.player, new RefitResult(RefitResult.ACCEPTED, "Your ship is now the " + pd.request.shipName + "."));
+        lastSent.remove(pd.player.id); // the joiner's refit screen gets the new names at once
+        lastChecked = 0;
+        CampaignLobby.forgetLoadout(m.getId());
+        CampaignLobby.say("Co-op: " + pd.player.name + " renamed " + what + ".");
+        send(pd.player, new RefitResult(RefitResult.ACCEPTED, "Done: " + what + "."));
         return null;
     }
 
+    /** The ship's and its officer's new names and portrait, as asked (each only if it is one that may be taken). */
+    static void applyNames(String who, FleetMemberAPI m, RefitRequest r) {
+        if (!r.shipName.isEmpty() && !r.shipName.equals(m.getShipName())) {
+            Global.getLogger(FriendRefit.class).info("Wingman: " + who + " renamed " + m.getShipName() + " to " + r.shipName);
+            m.setShipName(r.shipName);
+        }
+        PersonAPI o = editableOfficer(m);
+        if (o == null || !r.officerChange()) return;
+        String was = o.getNameString();
+        if (!r.officerFirst.isEmpty()) o.getName().setFirst(r.officerFirst);
+        if (!r.officerLast.isEmpty()) o.getName().setLast(r.officerLast);
+        if (!r.officerPortrait.isEmpty() && portraitKnown(r.officerPortrait)) o.setPortraitSprite(r.officerPortrait);
+        Global.getLogger(FriendRefit.class).info("Wingman: " + who + " changed officer " + was + " (now " + o.getNameString() + ", portrait " + o.getPortraitSprite() + ")");
+    }
+
+    /**
+     * The host accepts a request: checked once more, then done as the game's refit and market screens would do it.
+     * Returns null when done, else what stopped it (the joiner is told too).
+     */
     static String accept(Pending pd) {
         if (pd.plan != null && pd.plan.isEmpty() && renames(pd)) return rename(pd); // a name alone: no market needed
         WingmanConfig cfg = WingmanConfig.load();
@@ -1045,10 +1128,7 @@ final class FriendRefit {
             if (!plan.sameAsBefore(c) && plan.after(c) != null && RefitRequest.CARGO.equals(plan.from(c))) PlayerItems.SET_ASIDE.add(pd.player.name, plan.after(c), -1);
         }
         pending.remove(pd.player.id);
-        if (!r.shipName.isEmpty() && !r.shipName.equals(m.getShipName())) { // its new name, sent with the refit
-            Global.getLogger(FriendRefit.class).info("Wingman: " + pd.player.name + " renamed " + m.getShipName() + " to " + r.shipName);
-            m.setShipName(r.shipName);
-        }
+        applyNames(pd.player.name, m, r); // its new names and portrait, sent with the refit
         CampaignLobby.forgetLoadout(m.getId());
         lastSent.remove(pd.player.id); // the joiner's refit screen gets the new loadout at once
         lastChecked = 0;

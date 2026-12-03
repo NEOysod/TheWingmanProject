@@ -26,6 +26,35 @@ final class Tips {
     private static final class Tip {
         String title = "", kind = "", text = "";
         final List<String[]> stats = new ArrayList<String[]>();
+        /** What it changes on the ship it is shown for: each part's heading and its numbers, before and after. */
+        final List<Section> sections = new ArrayList<Section>();
+    }
+
+    private static final class Section {
+        final String title;
+        final List<ShipEffects.Change> changes;
+        final String note;
+
+        Section(String title, List<ShipEffects.Change> changes, String note) {
+            this.title = title;
+            this.changes = changes == null ? new ArrayList<ShipEffects.Change>() : changes;
+            this.note = note == null ? "" : note;
+        }
+    }
+
+    /** The ship the screen is showing (set each frame before hover()): pop-ups say what changes on it. */
+    private static ShipEffects.Ship ship, hoverShip;
+
+    static void ship(ShipEffects.Ship s) { ship = s; }
+
+    /** Say the mouse is over an officer's skill this frame (on the ship 'on', if known). */
+    static void hoverSkill(String skillId, ShipEffects.Ship on) {
+        if (skillId == null || skillId.isEmpty()) return;
+        hoverKey = "k:" + skillId;
+        hoverMod = false;
+        hoverSize = "";
+        hoverOp = -1;
+        hoverShip = on;
     }
 
     private static final Map<String, Tip> made = new HashMap<String, Tip>();
@@ -44,29 +73,74 @@ final class Tips {
         hoverMod = mod;
         hoverSize = hullSize == null ? "" : hullSize;
         hoverOp = op;
+        hoverShip = ship;
     }
 
     /** At the end of drawing a screen: the pop-up for what the mouse was over, if it stayed there long enough. */
     static void draw() {
         String key = hoverKey;
+        ShipEffects.Ship on = hoverShip;
         hoverKey = "";
+        hoverShip = null;
+        ship = null; // (set again by the screen next frame)
         long now = System.currentTimeMillis();
         if (key.isEmpty()) { lastKey = ""; return; }
         if (!key.equals(lastKey)) { lastKey = key; since = now; return; }
         if (now - since < 250) return;
         try {
-            Tip t = tip(key, hoverMod, hoverSize);
+            Tip t = tip(key, hoverMod, hoverSize, on);
             if (t != null) render(t, hoverOp);
         } catch (Throwable e) { /* no pop-up for that one */ }
     }
 
-    private static Tip tip(String key, boolean mod, String hullSize) {
-        String id = (mod ? "m|" + hullSize + "|" : "") + key;
+    private static Tip tip(String key, boolean mod, String hullSize, ShipEffects.Ship on) {
+        boolean onShip = on != null && (mod || key.startsWith("k:")) && !on.hullId.isEmpty();
+        String id = (mod ? "m|" + hullSize + "|" : "") + key + (onShip ? "|" + on.key() : "");
         Tip t = made.get(id);
         if (t != null) return t;
         if (made.size() > 400) made.clear();
-        t = mod ? hullMod(key, hullSize) : key.startsWith("f:") ? wing(key.substring(2)) : weapon(key.substring(2));
+        t = key.startsWith("k:") ? skill(key.substring(2), onShip ? on : null)
+                : mod ? hullMod(key, hullSize, onShip ? on : null) : key.startsWith("f:") ? wing(key.substring(2)) : weapon(key.substring(2));
         if (t != null) made.put(id, t);
+        return t;
+    }
+
+    /** "acts in battle" notes, for when a copy shows no numbers changing. */
+    private static final String IN_BATTLE = "No change to these numbers outside battle: what it does acts once the battle starts (see below).";
+
+    /** An officer's skill: its effects as the game words them, and what it changes on this ship (and elite, if it can be). */
+    private static Tip skill(String id, ShipEffects.Ship on) {
+        com.fs.starfarer.api.characters.SkillSpecAPI sp = Global.getSettings().getSkillSpec(id);
+        Tip t = new Tip();
+        t.title = sp.getName();
+        t.kind = "Skill" + (sp.getGoverningAptitudeName() == null || sp.getGoverningAptitudeName().isEmpty() ? "" : ",  " + sp.getGoverningAptitudeName())
+                + (sp.isElite() ? ",  can be elite" : "");
+        int level = on != null && on.skills.containsKey(id) ? on.skills.get(id) : 0;
+        if (on != null) {
+            List<ShipEffects.Change> c = ShipEffects.skillChanges(on, id);
+            String title = level > 0 ? "What it does on this ship" : "What it would do on this ship";
+            t.sections.add(new Section(title, c, c == null ? "Couldn't be worked out here." : c.isEmpty() ? IN_BATTLE : ""));
+            if (sp.isElite()) {
+                List<ShipEffects.Change> e = ShipEffects.eliteChanges(on, id);
+                if (e != null && !e.isEmpty()) t.sections.add(new Section(level >= 2 ? "Elite adds (they have it)" : "Elite would add", e, ""));
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        try {
+            for (com.fs.starfarer.api.characters.SkillSpecAPI.SkillEffectSpecAPI ef : sp.getEffectsAPI()) {
+                try {
+                    com.fs.starfarer.api.characters.LevelBasedEffect lb = ef.getAsLevelBasedEffect();
+                    if (lb == null) continue;
+                    float req = ef.getRequiredSkillLevel();
+                    String d = lb.getEffectDescription(Math.max(1f, req));
+                    if (d == null || d.trim().isEmpty()) continue;
+                    sb.append(sb.length() == 0 ? "" : "\n").append(req >= 2f ? "Elite: " : "").append(d.trim());
+                } catch (Throwable x) { /* that effect unworded */ }
+            }
+        } catch (Throwable x) { /* none */ }
+        String desc = sp.getDescription() == null ? "" : sp.getDescription().trim();
+        t.text = (sb.length() > 0 ? sb.toString() + (desc.isEmpty() ? "" : "\n\n") : "") + desc;
+        if (t.text.length() > 900) t.text = t.text.substring(0, 900) + "...";
         return t;
     }
 
@@ -78,6 +152,8 @@ final class Tips {
     private static String cap(String s) {
         return s == null || s.isEmpty() ? "" : Character.toUpperCase(s.charAt(0)) + s.substring(1).toLowerCase().replace('_', ' ');
     }
+
+    private static final int MAX_ROWS = 12;
 
     private static Tip weapon(String id) {
         WeaponSpecAPI w = Global.getSettings().getWeaponSpec(id);
@@ -119,7 +195,7 @@ final class Tips {
         return t;
     }
 
-    private static Tip hullMod(String id, String hullSize) {
+    private static Tip hullMod(String id, String hullSize, ShipEffects.Ship on) {
         HullModSpecAPI m = Global.getSettings().getHullModSpec(id);
         Tip t = new Tip();
         t.title = m.getDisplayName();
@@ -143,6 +219,39 @@ final class Tips {
             text = sb.toString();
         }
         t.text = text == null ? "" : text.replace("%%", "%");
+        // its S-mod effect, as the game words it (the hull mod's own numbers filled in)
+        String sm = "";
+        try { sm = m.getSModDescription(size); } catch (Throwable e) { /* none */ }
+        if (sm != null && !sm.trim().isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            int i = 0, at = 0, p;
+            while ((p = sm.indexOf("%s", at)) >= 0) {
+                String v = "?";
+                try { v = m.getEffect().getSModDescriptionParam(i, size); } catch (Throwable e) { /* unknown */ }
+                sb.append(sm, at, p).append(v == null ? "?" : v);
+                at = p + 2;
+                i++;
+            }
+            sb.append(sm.substring(at));
+            boolean penalty = false;
+            try { penalty = m.getEffect().isSModEffectAPenalty(); } catch (Throwable e) { /* a bonus */ }
+            t.text = t.text + (t.text.isEmpty() ? "" : "\n\n") + (penalty ? "Built in (S-mod), a drawback: " : "Built in (S-mod): ") + sb.toString().replace("%%", "%").trim();
+        }
+        if (on != null) {
+            boolean has = on.has(id);
+            List<ShipEffects.Change> c = ShipEffects.modChanges(on, id);
+            if (c != null || !on.builtIn(id)) {
+                t.sections.add(new Section(has ? "What it does on this ship" : "What fitting it would do on this ship", c,
+                        c == null ? "Couldn't be worked out here." : c.isEmpty() ? IN_BATTLE : ""));
+            }
+            boolean canBuildIn = !on.builtIn(id) && !m.hasTag(com.fs.starfarer.api.impl.campaign.ids.Tags.HULLMOD_DMOD);
+            if (canBuildIn) {
+                List<ShipEffects.Change> s = ShipEffects.sModChanges(on, id);
+                if (s != null && !s.isEmpty()) t.sections.add(new Section(on.sMods.contains(id) ? "Built in (S-mod) adds" : "Building it in (S-mod) would add", s, ""));
+            }
+            if (!on.fluxKnown) t.kind = t.kind + "  (vents and capacitors not counted)";
+        }
+        if (t.text.length() > 900) t.text = t.text.substring(0, 900) + "...";
         return t;
     }
 
@@ -161,12 +270,23 @@ final class Tips {
     /** The pop-up by the mouse, kept on the screen. 'op': the ordnance points on this ship, if known (else the item's own). */
     private static void render(Tip t, int op) {
         String body = Style.body();
-        float w = 400f, pad = 12f, inner = w - 2 * pad;
+        float w = t.sections.isEmpty() ? 400f : 450f, pad = 12f, inner = w - 2 * pad;
         float rowH = Style.lineHeight(body) + 3f;
+        float secH = 0f;
+        for (Section s : t.sections) {
+            secH += Style.lineHeight(body) + 6f + Math.min(s.changes.size(), MAX_ROWS) * rowH + (s.changes.size() > MAX_ROWS ? rowH : 0f)
+                    + (s.note.isEmpty() ? 0f : Style.height(s.note, Style.SMALL_FONT, inner) + 4f) + 6f;
+        }
         float h = pad + Style.lineHeight(Style.TITLE_FONT) + 4f + Style.height(t.kind, Style.SMALL_FONT, inner) + 8f
-                + t.stats.size() * rowH + 6f
+                + t.stats.size() * rowH + 6f + secH
                 + (t.text.isEmpty() ? 0f : Style.height(t.text, body, inner) + 10f) + pad;
         float sw = Style.sw(), sh = Style.sh();
+        String text = t.text;
+        while (h > sh - 8f && text.length() > 80) { // too tall for the screen: the description is cut (the numbers stay)
+            float was = Style.height(text, body, inner);
+            text = text.substring(0, Math.max(80, (int) (text.length() * 0.7f))) + "...";
+            h -= was - Style.height(text, body, inner);
+        }
         float mx = Style.mx(), my = Style.my();
         float x = mx + 20f, y = my - h - 10f;
         if (x + w > sw - 4f) x = mx - w - 20f;
@@ -187,9 +307,25 @@ final class Tips {
             Style.text(value, body, Style.TEXT, x + pad + labelW, cy, inner - labelW);
         }
         top -= t.stats.size() * rowH + 6f;
-        if (!t.text.isEmpty()) {
+        for (Section s : t.sections) { // what it changes on this ship: name, before -> after (green better, red worse)
             Style.rule(x + pad, top + 2f, inner);
-            Style.text(t.text, body, Style.TEXT, x + pad, top - 6f, inner);
+            top = Style.text(s.title, body, Style.ACCENT, x + pad, top - 4f, inner) - 2f;
+            for (int i = 0; i < Math.min(s.changes.size(), MAX_ROWS); i++) {
+                ShipEffects.Change c = s.changes.get(i);
+                Style.text(c.label, body, Style.DIM, x + pad, top, inner * 0.55f);
+                Style.text(c.before + "  \u2192  " + c.after, body, c.better ? Style.GOOD : Style.BAD, x + pad + inner * 0.56f, top, inner * 0.44f);
+                top -= rowH;
+            }
+            if (s.changes.size() > MAX_ROWS) {
+                Style.text("and " + (s.changes.size() - MAX_ROWS) + " more", body, Style.DIM, x + pad, top, inner);
+                top -= rowH;
+            }
+            if (!s.note.isEmpty()) top = Style.text(s.note, Style.SMALL_FONT, Style.DIM, x + pad, top, inner) - 4f;
+            top -= 6f;
+        }
+        if (!text.isEmpty()) {
+            Style.rule(x + pad, top + 2f, inner);
+            Style.text(text, body, Style.TEXT, x + pad, top - 6f, inner);
         }
     }
 }

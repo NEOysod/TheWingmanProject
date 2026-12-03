@@ -34,6 +34,8 @@ public final class RefitRequest {
     public String memberId = "", note = "";
     /** The ship's new name ("": unchanged). Applied with the refit, or on its own without a market (FriendRefit). */
     public String shipName = "";
+    /** The officer's new first and last name and portrait (each "": unchanged). Applied as the ship's name is. */
+    public String officerFirst = "", officerLast = "", officerPortrait = "";
     public static final int MAX_NAME = 40;
     public List<Change> changes = new ArrayList<Change>();
     public List<String> addMods = new ArrayList<String>(), removeMods = new ArrayList<String>(), buildIn = new ArrayList<String>();
@@ -59,6 +61,17 @@ public final class RefitRequest {
         s = Roster.cleanLong(s == null ? "" : s).replace('\n', ' ').trim();
         return s.length() > MAX_NAME ? s.substring(0, MAX_NAME).trim() : s;
     }
+
+    /** A portrait as sent: a picture path under graphics/ (nothing else is taken), or "". */
+    public static String cleanPortrait(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        boolean ok = s.startsWith("graphics/") && !s.contains("..") && s.length() <= 200 && (s.endsWith(".png") || s.endsWith(".jpg"));
+        return ok ? s : "";
+    }
+
+    /** True if this asks for the officer to be renamed or given another portrait. */
+    public boolean officerChange() { return !officerFirst.isEmpty() || !officerLast.isEmpty() || !officerPortrait.isEmpty(); }
 
     private static String cap(String s, int n) { return s == null ? "" : s.length() > n ? s.substring(0, n) : s; }
 
@@ -104,11 +117,15 @@ public final class RefitRequest {
             o.writeInt(expectCredits);
             o.writeVarInt(Math.max(0, Math.min(1000, expectStoryPoints)));
             // (an older host reads the groups if there and stops; the name comes after both bytes)
-            if (groups != null || !shipName.isEmpty()) {
+            boolean officer = !officerFirst.isEmpty() || !officerLast.isEmpty() || !officerPortrait.isEmpty();
+            if (groups != null || !shipName.isEmpty() || officer) {
                 o.writeByte(groups != null ? 1 : 0);
                 if (groups != null) RefitData.writeGroups(o, groups);
                 o.writeByte(groups != null && groupsNow ? 1 : 0);
                 o.writeUTF(cap(shipName, MAX_NAME));
+                o.writeUTF(cap(officerFirst, MAX_NAME));
+                o.writeUTF(cap(officerLast, MAX_NAME));
+                o.writeUTF(cap(officerPortrait, 200));
             }
         } catch (IOException ex) { throw new IllegalStateException(ex); }
         return w.done();
@@ -144,6 +161,11 @@ public final class RefitRequest {
         if (in.remaining() > 0 && in.readByte() == 1) r.groups = RefitData.readGroups(in);
         if (in.remaining() > 0) r.groupsNow = in.readByte() == 1 && r.groups != null;
         if (in.remaining() > 0) r.shipName = cleanName(in.readUTF());
+        if (in.remaining() > 0) {
+            r.officerFirst = cleanName(in.readUTF());
+            r.officerLast = cleanName(in.readUTF());
+            r.officerPortrait = cleanPortrait(in.readUTF());
+        }
         return r;
     }
 }

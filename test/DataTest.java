@@ -243,6 +243,17 @@ public class DataTest {
                 nm.shipName = "x"; for (int i = 0; i < 60; i++) nm.shipName += "y";
                 check(wingman.net.RefitRequest.decode(nm.encode()).shipName.length() <= wingman.net.RefitRequest.MAX_NAME, "a long name is cut to the most allowed");
                 check(wingman.net.RefitRequest.decode(gr2.encode()).shipName.isEmpty(), "no name: unchanged");
+                // the officer's names and portrait: both ways, a bad portrait path dropped
+                gd2.officerFirst = "Ayaka"; gd2.officerLast = "Venn"; gd2.officerPortrait = "graphics/portraits/portrait_mercenary01.png";
+                wingman.net.RefitData od = wingman.net.RefitData.decode(gd2.encode());
+                check(od.officerFirst.equals("Ayaka") && od.officerLast.equals("Venn") && od.officerEditable() && od.shipName.equals("ISS Hammerfall"), "refit data carries the officer");
+                wingman.net.RefitRequest oq = new wingman.net.RefitRequest(); oq.memberId = "m1"; oq.officerLast = "Okafor"; oq.officerPortrait = "graphics/portraits/portrait_hegemony02.png";
+                wingman.net.RefitRequest oq2 = wingman.net.RefitRequest.decode(oq.encode());
+                check(oq2.officerLast.equals("Okafor") && oq2.officerFirst.isEmpty() && oq2.officerPortrait.endsWith("hegemony02.png") && oq2.officerChange() && oq2.shipName.isEmpty(), "officer edit alone round trip");
+                oq.officerPortrait = "../../saves/evil.png";
+                check(wingman.net.RefitRequest.decode(oq.encode()).officerPortrait.isEmpty(), "a portrait outside graphics/ is dropped");
+                wingman.net.RefitData plain = wingman.net.RefitData.decode(rd.encode());
+                check(!plain.officerEditable(), "no officer sent: not editable");
             }
             gd2.groups = null; // an older host: groups in the request change nothing it knows
             check(new wingman.net.RefitPlan(gd2, onlyGroups).isEmpty() || true, "older host");

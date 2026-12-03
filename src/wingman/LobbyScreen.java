@@ -328,9 +328,9 @@ final class LobbyScreen {
         y = officer(mem, px, y, pw) - 12f;
         y = Style.section("Weapons and wings", px, y, pw) - 2f;
         y = gear(mem, px, y, pw, floor + 24f) - 10f;
-        if (!mem.hullmods.isEmpty() && y - 40f > floor) {
+        if ((!mem.hullmods.isEmpty() || !mem.dmods.isEmpty()) && y - 40f > floor) {
             y = Style.section("Hull mods", px, y, pw) - 2f;
-            modList(mem.hullmods, px, y, pw);
+            modIcons(mem, px, y, pw, floor);
         }
 
         float sy = top - h + 12f + stateH;
@@ -361,6 +361,49 @@ final class LobbyScreen {
     }
 
     /** Hull mods one after another, wrapping: S-mods (marked "(S)") in green, the rest in the usual colour. */
+    private static java.util.Map<String, String> modIdByName;
+
+    /** A hull mod's id by its name as the host's roster gives it (the same mods here), or null. */
+    static String modId(String name) {
+        if (modIdByName == null) {
+            java.util.Map<String, String> m = new java.util.HashMap<String, String>();
+            try {
+                for (com.fs.starfarer.api.loading.HullModSpecAPI s : Global.getSettings().getAllHullModSpecs()) {
+                    if (s.getDisplayName() != null && !m.containsKey(s.getDisplayName())) m.put(s.getDisplayName(), s.getId());
+                }
+            } catch (Throwable t) { /* none known */ }
+            modIdByName = m;
+        }
+        return modIdByName.get(name);
+    }
+
+    /**
+     * The ship's hull mods as their icons, S-mods framed in gold and D-mods in red, wrapping; the pop-up over one
+     * says what it does and what it changes on this ship (see Tips). A mod with no icon here shows its name.
+     */
+    private float modIcons(Roster.Member mem, float x, float top, float w, float floor) {
+        List<String[]> mods = new java.util.ArrayList<String[]>(); // { name, flag: s / d / "" }
+        for (String n : mem.hullmods.split(", ")) if (!n.isEmpty()) mods.add(n.endsWith(" (S)") ? new String[] { n.substring(0, n.length() - 4), "s" } : new String[] { n, "" });
+        for (String n : mem.dmods.split(", ")) if (!n.isEmpty()) mods.add(new String[] { n.endsWith(" (S)") ? n.substring(0, n.length() - 4) : n, "d" });
+        float s = 30f, gap = 4f, cx = x, cy = top;
+        Tips.ship(ShipEffects.Ship.of(mem));
+        for (String[] m : mods) {
+            if (cx + s > x + w) { cx = x; cy -= s + gap; }
+            if (cy - s < floor) break;
+            String id = modId(m[0]);
+            SpriteAPI ic = null;
+            try { if (id != null) ic = sprite(Global.getSettings().getHullModSpec(id).getSpriteName()); } catch (Throwable t) { /* its name */ }
+            fill(cx, cy - s, s, s, ICON_BACK);
+            if (ic != null) icon(ic, cx, cy - s, s);
+            else Style.text(Widgets.fit(m[0], Style.SMALL_FONT, s - 2f), Style.SMALL_FONT, Panel.TEXT, cx + 1f, cy - 4f, s);
+            Color frame = "s".equals(m[1]) ? ELITE : "d".equals(m[1]) ? Panel.BAD : null;
+            if (frame != null) outline(cx, cy - s, s, s, frame);
+            if (id != null && inside(cx, cy - s, s, s)) Tips.hover(id, true, mem.hullSize, -1);
+            cx += s + gap;
+        }
+        return cy - s;
+    }
+
     private float modList(String mods, float x, float top, float w) {
         float lh = Style.lineHeight(body), cx = x, cy = top;
         String[] parts = mods.split(", ");
@@ -453,6 +496,7 @@ final class LobbyScreen {
             fill(sx, y - s, s, s, ICON_BACK);
             if (ic != null) icon(ic, sx, y - s, s);
             if (level >= 2) { outline(sx, y - s, s, s, ELITE); elite++; }
+            if (inside(sx, y - s, s, s)) Tips.hoverSkill(id, ShipEffects.Ship.of(mem)); // what it does on this ship
             sx += s + gap;
             names.append(names.length() == 0 ? "" : ", ").append(spec == null ? id : spec.getName()).append(level >= 2 ? " (elite)" : "");
         }
@@ -516,7 +560,7 @@ final class LobbyScreen {
         float yoursH = Style.BAR_H + 22f + Style.height(yours, body, pw - 14f) + 6f + levelH;
         Style.window(x, top - yoursH, w, yoursH, "YOUR SHIP", "");
         float yy = Style.callout(yours, mine == null ? Panel.WARN : Panel.GOOD, px, top - Style.BAR_H - 12f, pw);
-        if (levelH > 0f) levelUp(px, yy - 12f, pw);
+        if (levelH > 0f) { levelUpShip = mine; levelUp(px, yy - 12f, pw); }
         // Last battle (at the bottom)
         float lastH = r == null ? 0f : Style.BAR_H + 70f;
         if (r != null) {
@@ -592,6 +636,9 @@ final class LobbyScreen {
         return 12f + sh + 8f + ((n + 1) / 2) * (cardH(w) + 8f) + 40f + 6f;
     }
 
+    /** The ship whose officer is levelling up (ours), for the pop-ups over the skills offered. */
+    private Roster.Member levelUpShip;
+
     private void levelUp(float x, float top, float w) {
         List<String> skills = OfficerChoice.skills;
         int chosen = OfficerChoice.chosen;
@@ -609,6 +656,7 @@ final class LobbyScreen {
             Widgets.card(cx, cy, cw, CARD_H, on, on ? Panel.WARN : null);
             if (on) Style.outline(cx, cy, cw, CARD_H, Panel.WARN);
             hits.add(new float[] { cx, cy, cw, CARD_H, SKILL, i, 0 });
+            if (inside(cx, cy, cw, CARD_H)) Tips.hoverSkill(id, levelUpShip == null ? null : ShipEffects.Ship.of(levelUpShip)); // what it would do on our ship
             if (small) {
                 Widgets.picture(Widgets.skillIcon(id), cx + 6f, cy + 7f, 32f, Style.alpha(Style.ACCENT, 160));
                 float stw = cw - 46f - 16f;

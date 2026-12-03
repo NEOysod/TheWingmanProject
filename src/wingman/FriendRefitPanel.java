@@ -264,7 +264,7 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
         long ago = Math.max(0L, (System.currentTimeMillis() - pd.at) / 60000L);
         ny = Style.text(pd.player.name + " asks  -  " + (ago < 1 ? "just now" : ago + " min ago"), body, PlayerTags.color(pd.player.slot), lx, ny - 4f, lw) - 10f;
         if (!pd.request.note.isEmpty()) ny = Style.callout("\"" + pd.request.note + "\"", Style.ACCENT, lx, ny, lw) - 12f;
-        if (FriendRefit.renames(pd)) ny = Style.callout("New name: " + pd.request.shipName + "  (now: " + pd.plan.d.shipName + ")", Style.ACCENT, lx, ny, lw) - 12f;
+        if (FriendRefit.renames(pd)) ny = Style.callout("Renames " + FriendRefit.renamesWhat(pd) + ".", Style.ACCENT, lx, ny, lw) - 12f;
         ny = Widgets.head("Changes", lx, ny);
         List<String[]> rows = FriendRefit.rows(pd);
         float rh = 46f, colW = (lw - 150f - 28f) * 0.42f, toW = (lw - 150f - 28f) - colW;
