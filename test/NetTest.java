@@ -584,6 +584,32 @@ public class NetTest {
                     inOrder && onePerFrame && seen.size() + buf.skipped >= 58 && buf.skipped <= 4 && buf.recovered >= 10 && maxDelay <= InputBuffer.MAX_DELAY_MS);
         }
 
+        // steady controls on a very uneven link (a far-away joiner: 100-300 ms uneven): the allowance grows to cover
+        // most of it, so sets are played at the joiner's pace, not late and two at a time (0.9.4: capped at 80 ms)
+        {
+            InputBuffer buf = new InputBuffer();
+            List<byte[]> sets = new ArrayList<byte[]>(); List<Integer> times = new ArrayList<Integer>();
+            List<byte[]> arrivals = new ArrayList<byte[]>(); List<Long> arriveAt = new ArrayList<Long>();
+            Random jr = new Random(9);
+            for (int i = 1; i <= 300; i++) { // a set every 33 ms, 150 ms one way, up to 250 ms more
+                InputState is = new InputState(); is.seq = i; is.mouseX = i;
+                sets.add(0, is.encode()); times.add(0, 1000 + i * 33);
+                while (sets.size() > InputBuffer.COPIES + 1) { sets.remove(sets.size() - 1); times.remove(times.size() - 1); }
+                arrivals.add(InputBuffer.bundle(sets, times)); arriveAt.add(5000L + i * 33 + 150 + (long) (jr.nextDouble() * jr.nextDouble() * 250));
+            }
+            InputState into = new InputState();
+            int doubles = 0, late = 0;
+            for (long now = 5000; now < 15500; now += 16) {
+                for (int i = 0; i < arrivals.size(); i++) if (arriveAt.get(i) > now - 16 && arriveAt.get(i) <= now) buf.arrive(arrivals.get(i), now);
+                int before = buf.played, sk = buf.skipped;
+                buf.playOut(now, into);
+                if (now > 8000 && buf.skipped > sk) doubles += buf.skipped - sk;
+                if (now > 8000 && buf.played > before) late++;
+            }
+            check("steady controls, very uneven link: the allowance grows past 80 ms (" + buf.delayMs + " ms) and few sets are doubled up once settled (" + doubles + ")",
+                    buf.delayMs > 80 && buf.delayMs <= InputBuffer.MAX_DELAY_MS && doubles <= 5);
+        }
+
         // steady controls: a steady link with one datagram in twenty very late keeps a small delay, and a link that
         // calms down lowers it gently (no burst of sets skipped to catch up)
         {

@@ -14,7 +14,7 @@ import java.util.List;
  * <li>Every set the joiner sends carries the joiner's clock and the two sets before it (redundant copies), so a
  * lost datagram is made good by the next one without waiting for a resend.</li>
  * <li>The host learns how late sets usually arrive (the quickest arrival is the base) and how much that varies:
- * the allowance is the 90th percentile of the last two seconds' lateness plus a few milliseconds, at most 80 ms.
+ * the allowance is the 90th percentile of the last two seconds' lateness plus a few milliseconds, at most 400 ms.
  * Each set is played at its joiner time + base + allowance: a small, steady delay in place of an uneven one. A
  * rare late datagram (one in ten or fewer) doesn't raise the delay for everyone, it is just a little late.</li>
  * <li>The allowance changes gently: up by at most 4 ms a frame, down by at most 1 ms a frame, so a change in the
@@ -29,8 +29,14 @@ import java.util.List;
 public final class InputBuffer {
     /** Copies of earlier sets sent with each one. */
     public static final int COPIES = 2;
-    /** Most extra delay allowed for jitter, and how long a measuring window is. */
-    public static final int MAX_DELAY_MS = 80, WINDOW_MS = 2000;
+    /**
+     * Most extra delay allowed for jitter, and how long a measuring window is. 80 ms until 0.9.4: a far-away
+     * joiner's controls often arrive 100-300 ms unevenly, so most came past the allowance, were played late or two
+     * at once, and the real ship's thrust and turns lasted longer or shorter than on the joiner's screen: their
+     * ship was pulled back and forth all battle (a simulation of it: ten times the reversals of no buffer at all).
+     * The allowance only grows this far on a link that uneven; the joiner's own ship doesn't wait for it.
+     */
+    public static final int MAX_DELAY_MS = 400, WINDOW_MS = 2000;
     /** Lateness samples kept (two seconds of sets at up to 60 a second, roughly). */
     private static final int SAMPLES = 128;
 
