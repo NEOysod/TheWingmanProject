@@ -47,7 +47,7 @@ public final class ReliableUdp {
     static final int BUFFER = 512 * 1024;
     static final long OPEN_MS = 6000, IDLE_MS = 20000, KEEPALIVE_MS = 1000;
     static final int CWND_START = 16, CWND_MAX = 2048, CWND_MIN = 4, MAX_EARLY = 4096;
-    static final long RTO_MIN = 200, RTO_MAX = 3000;
+    static final long RTO_MIN = 200, RTO_MAX = 1500;
 
     /** For tests: the share of datagrams dropped on the way out, on purpose. */
     static volatile double testLoss;
@@ -169,7 +169,11 @@ public final class ReliableUdp {
 
         /** A datagram for this connection. */
         void received(byte[] b, int len, SocketAddress from) {
+            long was = heardAt;
             heardAt = System.currentTimeMillis();
+            // Heard from again after a silence (the road was down a moment): what is still unacknowledged goes again
+            // now, rather than when its backed-off timer runs out (up to RTO_MAX later, everything behind it waiting).
+            if (heardAt - was > 300) synchronized (this) { for (Seg s : inFlight.values()) if (!s.sacked) s.rto = 0; }
             if (from != null) peer = from; // (a tunnel may move the joiner's address; the id is what counts)
             int kind = b[16];
             int seq = getInt(b, 17), ack = getInt(b, 21), sack = getInt(b, 25);
@@ -219,7 +223,7 @@ public final class ReliableUdp {
                 if ((sack != 0) && highest - ack >= 3) {
                     for (Seg s : inFlight.values()) {
                         if (highest - s.seq < 3) break;
-                        if (now - s.sentAt > Math.max(50, (long) (srtt < 0 ? 100 : srtt))) { resend(s, now); cut(now); }
+                        if (now - s.sentAt > Math.max(50, (long) (srtt < 0 ? 100 : srtt))) { resend(s, now, false); cut(now); }
                     }
                 }
             }
@@ -241,10 +245,11 @@ public final class ReliableUdp {
             cwnd = Math.max(CWND_MIN, cwnd / 2);
         }
 
-        private void resend(Seg s, long now) {
+        /** Sends a segment again; 'backOff' (after a timeout): it waits twice as long for its ack next time. */
+        private void resend(Seg s, long now, boolean backOff) {
             s.sends++;
             s.sentAt = now;
-            s.rto = Math.min(RTO_MAX, Math.max(rto(), s.rto * 2));
+            s.rto = backOff ? Math.min(RTO_MAX, Math.max(rto(), s.rto * 2)) : rto();
             retransmits++;
             byte[] d = head(DATA, s.seq, s.data.length);
             System.arraycopy(s.data, 0, d, HEAD, s.data.length);
@@ -258,7 +263,7 @@ public final class ReliableUdp {
             if (!open) return;
             boolean timedOut = false;
             for (Seg s : inFlight.values()) {
-                if (!s.sacked && now - s.sentAt > s.rto) { resend(s, now); timedOut = true; }
+                if (!s.sacked && now - s.sentAt > s.rto) { resend(s, now, true); timedOut = true; }
             }
             if (timedOut) cut(now);
             while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {

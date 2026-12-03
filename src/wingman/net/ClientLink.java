@@ -101,7 +101,7 @@ public final class ClientLink {
                     c.tap(new Conn.Tap() {
                         public boolean take(byte type, byte[] data) {
                             if (type == Msg.UDP_OFFER) {
-                                startUdp(c, address, data);
+                                startUdp(c, address, port, data);
                                 return true;
                             }
                             if (type == Msg.MOD) { // another mod's message: waits for the game thread (WingmanAPI.deliver)
@@ -160,13 +160,19 @@ public final class ClientLink {
     /** Why UDP is not in use, for the log; empty if it is or was never offered. */
     public volatile String udpProblem = "";
 
-    private void startUdp(Conn c, String address, byte[] offer) {
+    /**
+     * The UDP side road, to the address and port we connected to. (Until Dec 4 to the port the host named, its own
+     * 24816: through a tunnel or a port forward whose outside port differs, such as playit.gg's, the hellos went
+     * nowhere, and every update and control went by the connection, a lost datagram holding up all behind it.)
+     */
+    private void startUdp(Conn c, String address, int connectedPort, byte[] offer) {
         if (!Conn.udp) { udpProblem = "switched off in the settings"; return; }
         try {
             if (!Udp.available()) { udpProblem = "the game does not allow UDP sockets"; return; }
             In in = Msg.reader(offer);
             long token = in.readLong();
-            int port = in.readInt();
+            in.readInt(); // the host's own port number: the one we reached it on is the one to use
+            int port = connectedPort;
             Udp.Client old = udp;
             if (old != null) old.close();
             udp = new Udp.Client(address, port, token, c);
@@ -210,6 +216,13 @@ public final class ClientLink {
     /** How the UDP road stands, for the log. */
     public String describeUdp() {
         Udp.Client u = udp;
+        Conn c = conn;
+        String how = c != null && c.udpOnly() ? "connected by UDP only; " : "";
+        if (!how.isEmpty()) return how + describeSideRoad(u);
+        return describeSideRoad(u);
+    }
+
+    private String describeSideRoad(Udp.Client u) {
         if (u == null) return udpProblem.isEmpty() ? "UDP not offered by the host" : "no UDP: " + udpProblem;
         return (u.up ? (u.sendControlsHere ? "UDP in use" : "UDP open, host is using TCP") : "UDP: no answer from the host yet")
                 + ", " + u.updatesIn + " updates in " + u.piecesIn + " pieces by UDP so far, " + u.incomplete + " never completed";

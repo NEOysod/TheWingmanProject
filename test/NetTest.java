@@ -419,7 +419,7 @@ public class NetTest {
             link.connect("127.0.0.1", port, "UdpOnly", MODS, "", "");
             HostSession.Player only = null;
             long oEnd = System.currentTimeMillis() + 8000;
-            while (System.currentTimeMillis() < oEnd && (only == null || !link.describeUdp().startsWith("UDP open"))) {
+            while (System.currentTimeMillis() < oEnd && (only == null || !link.describeUdp().contains("UDP open"))) {
                 host.pump();
                 for (HostSession.Player p : host.getPlayers()) if (p.name.equals("UdpOnly")) only = p;
                 Conn lc = link.getConn();
@@ -427,11 +427,59 @@ public class NetTest {
                 Thread.sleep(10);
             }
             check("a joiner connects by UDP alone and is let in (" + link.how + ", " + link.describeUdp() + ")", only != null && "UDP only".equals(link.how) && link.getConn().udpOnly());
-            check("its updates still go by the UDP side road", link.describeUdp().startsWith("UDP open"));
+            check("its updates still go by the UDP side road, to the port it connected to (" + link.describeUdp() + ")", link.describeUdp().startsWith("connected by UDP only; UDP open"));
             link.disconnect();
             ClientLink.udpOnly = false;
             long oGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < oGone && host.getPlayers().contains(only)) { host.pump(); Thread.sleep(10); }
             check("and leaves cleanly", !host.getPlayers().contains(only));
+
+            // through a tunnel like playit.gg's: another port, UDP only, each joiner's flow relayed to the host's port
+            final int tunnel = port + 7;
+            final java.net.DatagramSocket outside = new java.net.DatagramSocket(tunnel);
+            final java.util.Map<java.net.SocketAddress, java.net.DatagramSocket> flows = new java.util.concurrent.ConcurrentHashMap<java.net.SocketAddress, java.net.DatagramSocket>();
+            final java.net.InetSocketAddress inside = new java.net.InetSocketAddress("127.0.0.1", port);
+            Thread relay = new Thread(new Runnable() { public void run() {
+                byte[] buf = new byte[4096];
+                while (!outside.isClosed()) {
+                    try {
+                        java.net.DatagramPacket d = new java.net.DatagramPacket(buf, buf.length);
+                        outside.receive(d);
+                        final java.net.SocketAddress from = d.getSocketAddress();
+                        java.net.DatagramSocket f = flows.get(from);
+                        if (f == null) {
+                            final java.net.DatagramSocket nf = new java.net.DatagramSocket();
+                            flows.put(from, nf);
+                            f = nf;
+                            Thread back = new Thread(new Runnable() { public void run() {
+                                byte[] b2 = new byte[4096];
+                                while (!nf.isClosed()) {
+                                    try { java.net.DatagramPacket r = new java.net.DatagramPacket(b2, b2.length); nf.receive(r); outside.send(new java.net.DatagramPacket(b2, r.getLength(), from)); }
+                                    catch (Exception e) { return; }
+                                }
+                            } });
+                            back.setDaemon(true); back.start();
+                        }
+                        f.send(new java.net.DatagramPacket(buf, d.getLength(), inside));
+                    } catch (Exception e) { /* closed */ }
+                }
+            } });
+            relay.setDaemon(true); relay.start();
+            link.connect("127.0.0.1", tunnel, "Tunnel", MODS, "", "");
+            HostSession.Player viaTunnel = null;
+            long tEnd = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < tEnd && (viaTunnel == null || !link.describeUdp().contains("UDP open"))) {
+                host.pump();
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("Tunnel")) viaTunnel = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            check("through a UDP-only tunnel on another port: TCP fails, UDP alone connects, and the side road goes through the tunnel too (" + link.how + "; " + link.describeUdp() + ")",
+                    viaTunnel != null && "UDP only".equals(link.how) && link.describeUdp().contains("UDP open"));
+            link.disconnect();
+            long tGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < tGone && host.getPlayers().contains(viaTunnel)) { host.pump(); Thread.sleep(10); }
+            outside.close();
+            for (java.net.DatagramSocket f : flows.values()) f.close();
         }
 
         // side channels

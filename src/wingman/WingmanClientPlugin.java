@@ -638,7 +638,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + (lateN > 0 ? "; updates arrived on average " + Math.round(1000f * lateSum / lateN) + " ms later than the promptest ones" : "")
                         + (roundTrip >= 0f ? "; round trip " + Math.round(roundTrip * 1000f) + " ms" : "")
                         + "; point defense pointed at its own target " + aimsUsed + " gun-frames, by the host's angle " + aimsDeclined
-                        + controlChanges() + ownBrief());
+                        + controlChanges() + ownBrief() + "; " + ClientLink.get().describeUdp());
                 aimsUsed = 0;
                 aimsDeclined = 0;
                 lateSum = 0f;
