@@ -281,7 +281,7 @@ final class FriendRefit {
         d.market = market == null ? "" : market.getName() == null || market.getName().isEmpty() ? "this market" : market.getName();
         d.memberId = m.getId();
         try { d.shipName = m.getShipName() == null ? "" : m.getShipName(); } catch (Throwable t) { /* none */ }
-        PersonAPI eo = editableOfficer(m);
+        PersonAPI eo = editableOfficer(player, m);
         if (eo != null) {
             try {
                 d.officerFirst = eo.getName().getFirst() == null ? "" : eo.getName().getFirst();
@@ -948,7 +948,7 @@ final class FriendRefit {
         FleetMemberAPI m = member(pd.request.memberId);
         if (m == null) return false;
         if (!pd.request.shipName.isEmpty() && !pd.request.shipName.equals(m.getShipName())) return true;
-        PersonAPI o = editableOfficer(m);
+        PersonAPI o = editableOfficer(pd.player.name, m);
         if (o == null || !pd.request.officerChange()) return false;
         RefitRequest r = pd.request;
         return (!r.officerFirst.isEmpty() && !r.officerFirst.equals(o.getName().getFirst())) || (!r.officerLast.isEmpty() && !r.officerLast.equals(o.getName().getLast()))
@@ -962,7 +962,7 @@ final class FriendRefit {
         RefitRequest r = pd.request;
         StringBuilder sb = new StringBuilder();
         if (!r.shipName.isEmpty() && !r.shipName.equals(m.getShipName())) sb.append("the ship to ").append(r.shipName);
-        PersonAPI o = editableOfficer(m);
+        PersonAPI o = editableOfficer(pd.player.name, m);
         if (o != null) {
             String first = r.officerFirst.isEmpty() ? o.getName().getFirst() : r.officerFirst, last = r.officerLast.isEmpty() ? o.getName().getLast() : r.officerLast;
             if (!first.equals(o.getName().getFirst()) || !last.equals(o.getName().getLast()))
@@ -973,9 +973,17 @@ final class FriendRefit {
         return sb.toString();
     }
 
-    /** The ship's officer, if a joiner may rename them (a real officer: not the host, not an AI core); else null. */
-    static PersonAPI editableOfficer(FleetMemberAPI m) {
+    /**
+     * The officer a joiner may rename and give a portrait: the one linked to them, if any (it commands the ship they
+     * fly in battle; until 0.9.4 the ship's officer in the fleet was edited, often someone else); else the ship's
+     * officer if a real one (not the host, not an AI core); else null.
+     */
+    static PersonAPI editableOfficer(String player, FleetMemberAPI m) {
         try {
+            // the officer linked to this player (Officers for friends): the one who takes command of the ship they fly,
+            // so theirs to name, whatever officer the ship has in the fleet meanwhile
+            PersonAPI linked = player == null ? null : OfficerLinks.officerOf(player);
+            if (linked != null) return linked;
             PersonAPI c = m.getCaptain();
             if (c == null || c.isDefault() || c.isPlayer() || c.isAICore()) return null;
             return c;
@@ -1035,7 +1043,7 @@ final class FriendRefit {
             Global.getLogger(FriendRefit.class).info("Wingman: " + who + " renamed " + m.getShipName() + " to " + r.shipName);
             m.setShipName(r.shipName);
         }
-        PersonAPI o = editableOfficer(m);
+        PersonAPI o = editableOfficer(who, m);
         if (o == null || !r.officerChange()) return;
         String was = o.getNameString();
         if (!r.officerFirst.isEmpty()) o.getName().setFirst(r.officerFirst);
