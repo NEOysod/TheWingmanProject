@@ -330,6 +330,7 @@ with any Ctrl, Shift or Alt. **Delete** puts it back. A key used twice is pointe
 | Updates and controls by UDP | on | A lost packet costs one update instead of a freeze. Falls back by itself if blocked. |
 | Send unseen enemies less often | on | Enemies nobody on your side can see are reported about once a second. |
 | My ship answers my controls at once | on | Off: your ship waits for the host's answer before moving. |
+| My ship: knock and jump checks | on | Joiner: your ship takes up knocks and jumps that happened only on the host. Off: kept in step as in 0.9.4-beta; try it if your ship is pulled to and fro on a far-away link. |
 | My flux and ammo answer at once | on | Joiner: your flux bar and ammo change the moment you fire, raise shields or vent, kept in step with the host. |
 | Smooth corrections | on | Joiner: other ships follow the host's exactly and each correction fades out over a few frames. Off: the older way. |
 | Jitter buffer (uneven connection) | off | Joiner: other ships are shown a moment in the past (at most a quarter second), so late updates make no difference. Try it if ships stutter. |
@@ -401,8 +402,8 @@ Work down this list; stop when it is good enough.
 5. **Other ships stutter or twitch on an uneven connection?** On the joiner, turn on "Jitter buffer". Other ships
    are then a moment (at most a quarter second) behind, but move evenly.
 6. **A joiner's ship ignores quick taps or lurches?** On the host, turn on "Steady controls".
-7. **Your own ship rubber-bands on a very bad connection?** On the joiner, try turning off "My ship
-   answers my controls at once".
+7. **Your own ship is pulled to and fro on a far-away link?** On the joiner, try turning off "My ship: knock and
+   jump checks" first, then (if it still does) "My ship answers my controls at once".
 
 All of these can be changed during a battle with Ctrl+Shift+O.
 

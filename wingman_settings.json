@@ -121,6 +121,11 @@
     # moves when the host's answer arrives (the old behaviour; steadier on a very bad connection).
     "predictOwnShip": true,
 
+    # My ship: knock and jump checks (joiner). true: your ship takes up knocks and jumps that happened only on
+    # the host (a mod's pull, a collision that went differently, a teleport), and is left alone a moment after
+    # one. false: it is kept in step as in 0.9.4-beta, for comparing on a far-away or uneven link.
+    "ownShipChecks": true,
+
     # How much difference from the host's positions a joiner leaves alone before correcting it. Ships,
     # fighters and missiles are carried along by your own game's physics; a small gap to the host's figure
     # is allowed to fade by itself, and only a larger one is corrected. 1 is normal (a few units, more for

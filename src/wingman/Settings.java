@@ -103,6 +103,8 @@ final class Settings {
                 "On: enemies nobody on your side can see are reported about once a second. Saves bandwidth, but they jump when they come into view."));
         ITEMS.add(new Item(3, "predictOwnShip", "My ship answers my controls at once", JOINER, true, YES_NO,
                 "On: your ship moves straight away and is quietly kept in step with the host. Off: it waits for the host's answer."));
+        ITEMS.add(new Item(3, "ownShipChecks", "My ship: knock and jump checks", JOINER, true, YES_NO,
+                "On: your ship takes up knocks and jumps that happened only on the host, and is left alone a moment after one. Off: kept in step as in 0.9.4-beta; try it if your ship is pulled to and fro on a far-away link."));
         ITEMS.add(new Item(3, "hideLatency", "My flux and ammo answer at once", JOINER, true, YES_NO,
                 "On: your ship's flux bar and ammo change the moment you fire, raise shields or vent, and are kept in step with the host. Off: they show the host's figures, a moment late."));
         ITEMS.add(new Item(3, "smoothCorrections", "Smooth corrections", JOINER, true, YES_NO,

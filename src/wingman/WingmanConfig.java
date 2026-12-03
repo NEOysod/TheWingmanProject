@@ -39,6 +39,11 @@ public final class WingmanConfig {
     public boolean useUdp = true;
     /** Joiner: the ship you fly moves at once under your own controls, and is kept in step with the host's. */
     public boolean predictOwnShip = true;
+    /**
+     * Joiner: the checks added to the ship in your hands after 0.9.4-beta (knocks taken up from the host, jumps,
+     * easing after a knock or a burst seen in the host's figures). Off: as in 0.9.4-beta, for comparing.
+     */
+    public boolean ownShipChecks = true;
     /** Host: open the co-op session on the campaign map, so friends can connect and pick ships before a battle. */
     public boolean campaignLobby = true;
     /** Host: friends may refit the ship they picked while the host is docked at a market (the host accepts each refit). */
@@ -178,6 +183,7 @@ public final class WingmanConfig {
             c.scriptedHits = j.optString("scriptedHits", c.hostDecidesScriptedShots ? c.scriptedHits : "local").trim().toLowerCase();
             c.matchWindowMs = j.optInt("matchWindowMs", c.matchWindowMs);
             c.predictOwnShip = j.optBoolean("predictOwnShip", c.predictOwnShip);
+            c.ownShipChecks = j.optBoolean("ownShipChecks", c.ownShipChecks);
             c.autoJoin = j.optBoolean("autoJoin", c.autoJoin);
             c.campaignLobby = j.optBoolean("campaignLobby", c.campaignLobby);
             c.friendRefit = j.optBoolean("friendRefit", c.friendRefit);
@@ -245,6 +251,7 @@ public final class WingmanConfig {
         if ("jitterBuffer".equals(key)) return String.valueOf(jitterBuffer);
         if ("steadyControls".equals(key)) return String.valueOf(steadyControls);
         if ("hideLatency".equals(key)) return String.valueOf(hideLatency);
+        if ("ownShipChecks".equals(key)) return String.valueOf(ownShipChecks);
         if ("bandwidthLimit".equals(key)) return bandwidthLimit <= 0 ? "off" : String.valueOf(bandwidthLimit);
         if ("compactUpdates".equals(key)) return String.valueOf(compactUpdates);
         if ("compressLink".equals(key)) return String.valueOf(compressLink);
@@ -312,6 +319,7 @@ public final class WingmanConfig {
             else if ("jitterBuffer".equals(key)) jitterBuffer = yes(value);
             else if ("steadyControls".equals(key)) steadyControls = yes(value);
             else if ("hideLatency".equals(key)) hideLatency = yes(value);
+            else if ("ownShipChecks".equals(key)) ownShipChecks = yes(value);
             else if ("bandwidthLimit".equals(key)) bandwidthLimit = "off".equals(value) ? 0 : Integer.parseInt(value);
             else if ("compactUpdates".equals(key)) compactUpdates = yes(value);
             else if ("compressLink".equals(key)) compressLink = yes(value);
