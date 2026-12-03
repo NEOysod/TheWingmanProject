@@ -114,7 +114,7 @@ final class ShipPicture {
             minX = Math.min(minX, p.x - hx); maxX = Math.max(maxX, p.x + hx);
             minY = Math.min(minY, p.y - hy); maxY = Math.max(maxY, p.y + hy);
         }
-        float k = Math.min(2f, Math.min(box / Math.max(1f, maxX - minX), box / Math.max(1f, maxY - minY)));
+        float k = Math.min(2f, Math.min(box / Math.max(1f, maxX - minX), box / Math.max(1f, maxY - minY))) * zoom;
         float ox = x - (minX + maxX) / 2f * k, oy = y - (minY + maxY) / 2f * k;
         lastHull = hullId; lastOx = ox; lastOy = oy; lastK = k;
         for (Part p : parts) {
@@ -133,6 +133,12 @@ final class ShipPicture {
 
     private static String lastHull;
     private static float lastOx, lastOy, lastK;
+
+    /** Times the fitted size for the next pictures (the refit page's zoom; 1 elsewhere: set it back after). */
+    static float zoom = 1f;
+
+    /** Screen units per ship unit in the picture last drawn. */
+    static float lastScale() { return lastK; }
 
     /**
      * The screen point of each of these main-hull slots in the picture last drawn of that hull: slot id -> { x, y,

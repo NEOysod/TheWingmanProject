@@ -231,6 +231,19 @@ public class DataTest {
             check(!new wingman.net.RefitPlan(gd2, onlyGroups).isEmpty(), "a weapon moved is a change");
             for (int i = 0; i < 6; i++) { wingman.net.RefitData.Group x = new wingman.net.RefitData.Group(); x.slots.add("S" + i); onlyGroups.groups.add(x); }
             check(!new wingman.net.RefitPlan(gd2, onlyGroups).problems.isEmpty(), "more than 7 groups is a problem");
+            { // ship names: in the refit data (host -> joiner) and the request (joiner -> host), after everything older builds read
+                gd2.shipName = "ISS Hammerfall";
+                check(wingman.net.RefitData.decode(gd2.encode()).shipName.equals("ISS Hammerfall"), "refit data carries the ship's name");
+                wingman.net.RefitRequest nm = new wingman.net.RefitRequest(); nm.memberId = "m1"; nm.shipName = "  ISS Midnight\nComet  ";
+                wingman.net.RefitRequest nm2 = wingman.net.RefitRequest.decode(nm.encode());
+                check(nm2.shipName.equals("ISS Midnight Comet") && nm2.groups == null && !nm2.groupsNow, "a name alone round trip, cleaned (" + nm2.shipName + ")");
+                nm.groups = gr2.groups; nm.groupsNow = true;
+                nm2 = wingman.net.RefitRequest.decode(nm.encode());
+                check(nm2.shipName.equals("ISS Midnight Comet") && nm2.groups != null && !nm2.groups.isEmpty() && nm2.groupsNow, "a name with groups round trip");
+                nm.shipName = "x"; for (int i = 0; i < 60; i++) nm.shipName += "y";
+                check(wingman.net.RefitRequest.decode(nm.encode()).shipName.length() <= wingman.net.RefitRequest.MAX_NAME, "a long name is cut to the most allowed");
+                check(wingman.net.RefitRequest.decode(gr2.encode()).shipName.isEmpty(), "no name: unchanged");
+            }
             gd2.groups = null; // an older host: groups in the request change nothing it knows
             check(new wingman.net.RefitPlan(gd2, onlyGroups).isEmpty() || true, "older host");
         }

@@ -59,6 +59,11 @@ final class RefitScreen {
    private boolean typingNote;
    /** Typing the ship's new name (in the NOTE row's panel). */
    private boolean typingName;
+   /** The ship picture's zoom (1: the ship fits; 0.5 to 3), and where the picture is (for the mouse wheel). */
+   private float zoom = 1f;
+   private float[] pictureArea;
+   static final float ZOOM_MIN = 0.5f, ZOOM_MAX = 3f;
+   private static final int B_ZOOM_OUT = 25, B_ZOOM_IN = 26, B_ZOOM_FIT = 27;
    private static final int B_NAME = 23, B_NAME_BACK = 24;
    private boolean typingSearch;
    private String search = "";
@@ -1220,6 +1225,15 @@ final class RefitScreen {
                            this.typingNote = false;
                            this.typingSearch = false;
                            return 0;
+                        case B_ZOOM_OUT:
+                           this.zoomBy(1f / 1.25f);
+                           return 0;
+                        case B_ZOOM_IN:
+                           this.zoomBy(1.25f);
+                           return 0;
+                        case B_ZOOM_FIT:
+                           this.zoom = 1f;
+                           return 0;
                         case B_NAME_BACK:
                            this.req.shipName = "";
                            this.typingName = false;
@@ -1343,7 +1357,10 @@ final class RefitScreen {
 
    boolean scroll(float var1, float var2, int var3) {
       int var4 = var3 > 0 ? -1 : 1;
-      if (this.groupArea != null && var1 >= this.groupArea[0] && var1 <= this.groupArea[0] + this.groupArea[2] && var2 >= this.groupArea[1] && var2 <= this.groupArea[1] + this.groupArea[3]) {
+      if (this.pictureArea != null && var1 >= this.pictureArea[0] && var1 <= this.pictureArea[0] + this.pictureArea[2] && var2 >= this.pictureArea[1] && var2 <= this.pictureArea[1] + this.pictureArea[3]) {
+         this.zoomBy(var3 > 0 ? 1.25f : 1f / 1.25f); // the wheel over the ship: zoom
+         return true;
+      } else if (this.groupArea != null && var1 >= this.groupArea[0] && var1 <= this.groupArea[0] + this.groupArea[2] && var2 >= this.groupArea[1] && var2 <= this.groupArea[1] + this.groupArea[3]) {
          this.groupScroll = Math.max(0, this.groupScroll + var4);
          return true;
       } else if (this.tileArea != null
@@ -1654,7 +1671,10 @@ final class RefitScreen {
       float var9 = var3 + var5 / 2.0F;
       float var10 = var4 - var8 / 2.0F;
       LobbyScreen.fill(var3, var4 - var8, var5, var8, Style.WELL);
+      this.pictureArea = new float[] { var3, var4 - var8, var5, var8 };
       List<String> var11 = this.slots();
+      clipTo(var3, var4 - var8, var5, var8); // (zoomed in, the ship and arcs stay inside the picture)
+      ShipPicture.zoom = this.zoom;
 
       try {
          ArrayList var12 = new ArrayList();
@@ -1681,9 +1701,15 @@ final class RefitScreen {
 
          ShipPicture.draw(this.data.hullId, var1.sprite, var1.modules, var12, var9, var10, var8);
       } catch (Throwable var27) {
+      } finally {
+         ShipPicture.zoom = 1f;
       }
 
       String var28 = null;
+      String arcSlot = null;
+      for (String s : var11) { // the slot whose arc is shown: the one the mouse is on, else the one picked
+         if (var2 != null && var2.kind == 0 && var2.id.equals(s)) arcSlot = s;
+      }
 
       try {
          Map var31 = ShipPicture.slotPoints(this.data.hullId, var11);
@@ -1696,10 +1722,14 @@ final class RefitScreen {
                float var19 = var18 == null ? 7.0F : 6.0F + 3.0F * (float)var18.getSlotSize().ordinal();
                boolean var20 = var2 != null && var2.kind == 0 && var2.id.equals(var37);
                boolean var21 = this.req.change(var37, false) != null;
-               boolean var22 = LobbyScreen.inside(var17[0] - var19 - 3.0F, var17[1] - var19 - 3.0F, 2.0F * var19 + 6.0F, 2.0F * var19 + 6.0F);
+               boolean var22 = LobbyScreen.inside(var17[0] - var19 - 3.0F, var17[1] - var19 - 3.0F, 2.0F * var19 + 6.0F, 2.0F * var19 + 6.0F)
+                  && LobbyScreen.inside(var3, var4 - var8, var5, var8);
+               if (var22) arcSlot = var37;
                Color var23 = var20 ? Color.WHITE : (var21 ? Panel.GOOD : typeColor(var18));
                ring(var17[0], var17[1], var19, var23, !var20 && !var22 ? 1.5F : 2.5F, var20 ? 60 : (var22 ? 40 : 0));
-               this.hits.add(new RefitScreen.Hit(var17[0] - var19 - 3.0F, var17[1] - var19 - 3.0F, 2.0F * var19 + 6.0F, 2.0F * var19 + 6.0F, 3, 0, var37));
+               if (var17[0] >= var3 && var17[0] <= var3 + var5 && var17[1] >= var4 - var8 && var17[1] <= var4) { // (zoomed in: not one cut off)
+                  this.hits.add(new RefitScreen.Hit(var17[0] - var19 - 3.0F, var17[1] - var19 - 3.0F, 2.0F * var19 + 6.0F, 2.0F * var19 + 6.0F, 3, 0, var37));
+               }
                if (var22) {
                   RefitRequest.Change var24 = this.req.change(var37, false);
                   String var25 = var24 != null ? var24.item : this.data.weaponIn(var37);
@@ -1709,12 +1739,101 @@ final class RefitScreen {
                }
             }
          }
+
+         // The arc of the slot the mouse is on (else the one picked): its facing and width, out to its weapon's base
+         // range at this zoom (an empty slot: a short wedge). Past the picture's edge it is cut off; the number says.
+         float[] at = arcSlot == null ? null : (float[])var31.get(arcSlot);
+         WeaponSlotAPI as = arcSlot == null || var35 == null ? null : var35.getWeaponSlotAPI(arcSlot);
+         if (at != null && as != null) {
+            float range = this.slotRange(arcSlot);
+            float r = range > 0f ? range * ShipPicture.lastScale() : 40f;
+            arcWedge(at[0], at[1], as.getAngle(), Math.max(2f, as.getArc()), r, range > 0f ? Panel.WARN : CYAN, 0.12f);
+            float edge = Math.min(Math.min(at[0] - var3, var3 + var5 - at[0]), Math.min(at[1] - (var4 - var8), var4 - at[1]));
+            String what = Math.round(as.getArc()) + "\u00b0 arc" + (range > 0f ? ", " + Math.round(range) + " range" + (r > edge ? " (past the edge: zoom out)" : "") : "");
+            if (var28 == null) { // (the picked slot's: the hovered one's line is there already)
+               RefitRequest.Change ch = this.req.change(arcSlot, false);
+               String w = ch != null ? ch.item : this.data.weaponIn(arcSlot);
+               var28 = slotKind(as) + ":  " + (w != null && !w.isEmpty() ? new FriendRefit.Names(this.data).item(RefitData.key(0, w)) : "empty");
+            }
+            var28 = var28 + "   -   " + what;
+         }
       } catch (Throwable var26) {
+      } finally {
+         unclip();
       }
+
+      // zoom: buttons in the picture's top right (the wheel over it does the same)
+      float zb = 26.0F, zm = 50.0F, zx = var3 + var5 - (2.0F * zb + zm + 12.0F);
+      this.button(zx, var4 - zb - 4.0F, zb, zb, "-", this.zoom > ZOOM_MIN ? Panel.TEXT : Panel.DIM, this.zoom > ZOOM_MIN, B_ZOOM_OUT);
+      this.button(zx + zb + 4.0F, var4 - zb - 4.0F, zm, zb, Math.round(this.zoom * 100f) + "%", Panel.DIM, this.zoom != 1f, B_ZOOM_FIT);
+      this.button(zx + zb + zm + 8.0F, var4 - zb - 4.0F, zb, zb, "+", this.zoom < ZOOM_MAX ? Panel.TEXT : Panel.DIM, this.zoom < ZOOM_MAX, B_ZOOM_IN);
 
       float var32 = var4 - var8 - 6.0F;
       return this.line(var28 != null ? var28 : "Click a ring on the ship, or a tile, to change it.", var7, var28 != null ? Panel.TEXT : Panel.DIM, var3, var32, var5)
          - 10.0F;
+   }
+
+   private void zoomBy(float f) {
+      this.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.zoom * f));
+      if (Math.abs(this.zoom - 1f) < 0.03f) this.zoom = 1f;
+   }
+
+   /** Only what is inside this box is drawn until unclip() (in our units, as everything here is drawn). */
+   private static void clipTo(float x, float y, float w, float h) {
+      try {
+         float f = Style.u() * org.lwjgl.opengl.Display.getWidth() / Global.getSettings().getScreenWidth();
+         GL11.glEnable(GL11.GL_SCISSOR_TEST);
+         GL11.glScissor(Math.round(x * f), Math.round(y * f), Math.max(0, Math.round(w * f)), Math.max(0, Math.round(h * f)));
+      } catch (Throwable t) { /* unclipped */ }
+   }
+
+   private static void unclip() {
+      GL11.glDisable(GL11.GL_SCISSOR_TEST);
+   }
+
+   /**
+    * A slot's firing arc from its point on the picture: a wedge facing its angle (ship forward is up), as wide as its
+    * arc, out to r screen units (its weapon's range at this zoom), drawn faint with a brighter edge.
+    */
+   private static void arcWedge(float cx, float cy, float facing, float arc, float r, Color c, float alpha) {
+      GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_LINE_BIT);
+      GL11.glDisable(GL11.GL_TEXTURE_2D);
+      GL11.glEnable(GL11.GL_BLEND);
+      GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+      float a0 = 90f + facing - arc / 2f, steps = Math.max(8, Math.min(90, Math.round(arc / 4f)));
+      float cr = c.getRed() / 255f, cg = c.getGreen() / 255f, cb = c.getBlue() / 255f;
+      GL11.glColor4f(cr, cg, cb, alpha);
+      GL11.glBegin(GL11.GL_TRIANGLE_FAN);
+      GL11.glVertex2f(cx, cy);
+      for (int i = 0; i <= steps; i++) {
+         double a = Math.toRadians(a0 + arc * i / steps);
+         GL11.glVertex2f(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r);
+      }
+      GL11.glEnd();
+      GL11.glColor4f(cr, cg, cb, Math.min(1f, alpha * 4f));
+      GL11.glLineWidth(1.5f);
+      GL11.glBegin(arc >= 359f ? GL11.GL_LINE_LOOP : GL11.GL_LINE_STRIP);
+      if (arc < 359f) GL11.glVertex2f(cx, cy);
+      for (int i = 0; i <= steps; i++) {
+         double a = Math.toRadians(a0 + arc * i / steps);
+         GL11.glVertex2f(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r);
+      }
+      if (arc < 359f) GL11.glVertex2f(cx, cy);
+      GL11.glEnd();
+      GL11.glPopAttrib();
+   }
+
+   /** The range of the weapon this slot would hold (the change if any, else what it has), or -1 if none. */
+   private float slotRange(String slot) {
+      try {
+         RefitRequest.Change c = this.req.change(slot, false);
+         String w = c != null ? c.item : this.data.weaponIn(slot);
+         if (w == null || w.isEmpty()) return -1f;
+         WeaponSpecAPI s = Global.getSettings().getWeaponSpec(w);
+         return s == null ? -1f : s.getMaxRange();
+      } catch (Throwable t) {
+         return -1f;
+      }
    }
 
    private float wishListView(float var1, float var2, float var3, float var4) {

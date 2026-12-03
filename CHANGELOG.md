@@ -26,6 +26,7 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
   - **"Send unseen enemies less often" is off by default.** Enemies nobody can see were sent once a second, so
     they jumped as they came into view in busy fights. Turn it back on only to save bandwidth.
 - **Refit page: built-in hull mods and D-hull d-mods shown.** Mods a hull has by its design (d-mods of "(D)" hulls among them) are listed among the ship's hull mods, marked "Built into the hull" or "D-mod (built into the hull)", never offered to add, take off or build in.
+- **Refit page: weapon arcs and zoom.** Pointing at a slot on the ship (or picking one) draws its firing arc at its real facing and width, out to its weapon's base range; the line under the picture gives the arc and range. The ship picture zooms from 50% to 300% (the mouse wheel over it, or the - / + buttons; the middle one goes back to 100%), and a range that runs past the picture's edge is cut off there with "(past the edge: zoom out)".
 - **Joiners can rename their ship** (NAME AND NOTE on the refit page). Same permission as a refit: trusted players' names are taken at once, others' wait for the host's accept; a name alone needs no market. Old hosts and joiners ignore it (no protocol change).
   - **Your ship system on a slow link:** a use was taken as "never started on the host" if the host's answer took
     over 0.8 s, and undone here while the real ship went on with it (a dash or a drift: your ship hauled back after).
