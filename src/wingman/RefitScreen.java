@@ -68,6 +68,7 @@ final class RefitScreen {
    /** Typing the officer's first (1) or last (2) name; the portrait page shown. */
    private int typingOfficer;
    private int portraitPage = -1;
+   private float[] portraitArea;
    private static final int B_FIRST = 28, B_LAST = 29, B_PORTRAIT = 30, B_PORT_PREV = 31, B_PORT_NEXT = 32, B_OFFICER_BACK = 33;
    private boolean typingSearch;
    private String search = "";
@@ -1173,6 +1174,22 @@ final class RefitScreen {
    int click(float var1, float var2) {
       if (this.data != null && this.req != null) {
          List var3 = this.rows();
+         // A click anywhere but the box being typed in finishes typing there (no Enter needed); the click goes on.
+         if (this.typingName || this.typingOfficer != 0 || this.typingNote) {
+            boolean onBox = false;
+            for (RefitScreen.Hit h : this.hits) {
+               if (!h.has(var1, var2) || h.type != 4) continue;
+               if (this.typingName && h.index == B_NAME || this.typingOfficer != 0 && (h.index == B_FIRST || h.index == B_LAST) || this.typingNote && h.index == 11) onBox = true;
+            }
+            if (!onBox) {
+               this.typingName = false;
+               this.typingNote = false;
+               this.typingOfficer = 0;
+               this.req.shipName = RefitRequest.cleanName(this.req.shipName);
+               this.req.officerFirst = RefitRequest.cleanName(this.req.officerFirst);
+               this.req.officerLast = RefitRequest.cleanName(this.req.officerLast);
+            }
+         }
 
          for (int var4 = this.hits.size() - 1; var4 >= 0; var4--) {
             RefitScreen.Hit var5 = this.hits.get(var4);
@@ -1408,7 +1425,10 @@ final class RefitScreen {
 
    boolean scroll(float var1, float var2, int var3) {
       int var4 = var3 > 0 ? -1 : 1;
-      if (this.pictureArea != null && var1 >= this.pictureArea[0] && var1 <= this.pictureArea[0] + this.pictureArea[2] && var2 >= this.pictureArea[1] && var2 <= this.pictureArea[1] + this.pictureArea[3]) {
+      if (this.portraitArea != null && var1 >= this.portraitArea[0] && var1 <= this.portraitArea[0] + this.portraitArea[2] && var2 >= this.portraitArea[1] && var2 <= this.portraitArea[1] + this.portraitArea[3]) {
+         this.portraitPage += var3 > 0 ? -1 : 1; // the wheel over the portraits: the page before or after
+         return true;
+      } else if (this.pictureArea != null && var1 >= this.pictureArea[0] && var1 <= this.pictureArea[0] + this.pictureArea[2] && var2 >= this.pictureArea[1] && var2 <= this.pictureArea[1] + this.pictureArea[3]) {
          this.zoomBy(var3 > 0 ? 1.25f : 1f / 1.25f); // the wheel over the ship: zoom
          return true;
       } else if (this.groupArea != null && var1 >= this.groupArea[0] && var1 <= this.groupArea[0] + this.groupArea[2] && var2 >= this.groupArea[1] && var2 <= this.groupArea[1] + this.groupArea[3]) {
@@ -1479,6 +1499,8 @@ final class RefitScreen {
    void render(LobbyScreen.View var1, float var2, float var3, float var4, float var5) {
       String var6 = this.ui.body;
       this.hits.clear();
+      this.portraitArea = null; // (set again if drawn this frame)
+      this.pictureArea = null;
       this.tileArea = null;
       this.cardArea = null;
       this.groupArea = null;
@@ -1817,7 +1839,7 @@ final class RefitScreen {
       }
 
       // zoom: buttons in the picture's top right (the wheel over it does the same)
-      float zb = 26.0F, zm = 50.0F, zx = var3 + var5 - (2.0F * zb + zm + 12.0F);
+      float zb = 32.0F, zm = 56.0F, zx = var3 + var5 - (2.0F * zb + zm + 12.0F);
       this.button(zx, var4 - zb - 4.0F, zb, zb, "-", this.zoom > ZOOM_MIN ? Panel.TEXT : Panel.DIM, this.zoom > ZOOM_MIN, B_ZOOM_OUT);
       this.button(zx + zb + 4.0F, var4 - zb - 4.0F, zm, zb, Math.round(this.zoom * 100f) + "%", Panel.DIM, this.zoom != 1f, B_ZOOM_FIT);
       this.button(zx + zb + zm + 8.0F, var4 - zb - 4.0F, zb, zb, "+", this.zoom < ZOOM_MAX ? Panel.TEXT : Panel.DIM, this.zoom < ZOOM_MAX, B_ZOOM_IN);
@@ -2101,11 +2123,12 @@ final class RefitScreen {
       // portraits: as many as fit in a row, the officer's own first; < > for more pages
       List<String> all = portraits();
       String picked = this.req.officerPortrait.isEmpty() ? this.data.officerPortrait : this.req.officerPortrait;
-      float cell = 46.0F, gap = 4.0F, arrow = 24.0F;
+      float cell = 46.0F, gap = 4.0F, arrow = 32.0F;
       int per = Math.max(1, (int) ((w - 2.0F * (arrow + gap) + gap) / (cell + gap)));
       int pages = Math.max(1, (all.size() + per - 1) / per);
       if (this.portraitPage < 0) this.portraitPage = Math.max(0, all.indexOf(picked)) / per; // (opens on the page with theirs)
       this.portraitPage = Math.max(0, Math.min(pages - 1, this.portraitPage));
+      this.portraitArea = new float[] { x, y - cell, w, cell };
       this.button(x, y - cell, arrow, cell, "<", this.portraitPage > 0 ? Panel.TEXT : Panel.DIM, this.portraitPage > 0, B_PORT_PREV);
       float px = x + arrow + gap;
       for (int i = this.portraitPage * per; i < Math.min(all.size(), (this.portraitPage + 1) * per); i++) {
