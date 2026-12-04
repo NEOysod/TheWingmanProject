@@ -245,7 +245,6 @@ start **Wingman: Join Game** instead. It does the same thing.
 | CO-OP panel | Tab / Up / Down | Next or previous box |
 | CO-OP panel | Ctrl+V | Paste |
 | CO-OP panel | F8 / F7 | Paste the address in place of what is there / clear the address |
-| CO-OP panel | Delete | Clear the box being typed in |
 | CO-OP panel | Delete | Clear the box |
 | CO-OP panel | F1 | How-to pages |
 | CO-OP panel | F2 | Mod compatibility report |
