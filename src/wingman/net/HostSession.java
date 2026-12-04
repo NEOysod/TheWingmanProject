@@ -109,6 +109,9 @@ public final class HostSession {
         public boolean udp;
         long udpOffAt, lastUpdateAt;
         public int udpFallbacks, keysSent, updatesByUdp, updatesByTcp;
+        /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
+        long udpKeyAt;
+        int udpKeyTick = -1, udpKeysHeld, udpStalls;
 
         /** Called from the UDP thread: the player has read this update. */
         /** Updates this player has said it read, by number (slot = tick mod 64; -1 = none): it holds each of them. */
@@ -484,11 +487,20 @@ public final class HostSession {
             zipNote = " (UDP updates compressed to " + Math.round(100.0 * u.zipOutBytes / u.zipIn) + "% of their size)";
             u.zipIn = 0; u.zipOutBytes = 0;
         }
+        String sending = u == null ? null : u.describeSending();
+        if (sending != null) sb.append(sending);
         for (Player p : players) {
             sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": ").append(p.udp ? "UDP" : p.udpReady ? "TCP (UDP works but is resting)" : "TCP")
               .append(", ").append(p.updatesByUdp).append(" by UDP, ").append(p.updatesByTcp).append(" by TCP, ").append(p.keysSent)
               .append(" in full, fell back ").append(p.udpFallbacks).append(" times");
             if (p.udp && !p.udpZip) sb.append(" (uncompressed: its Wingman is older)");
+            String st = p.conn.describeStream();
+            if (st != null) {
+                sb.append("; connected by UDP alone: ").append(st);
+                if (p.udpStalls > 0) sb.append(", ").append(p.udpStalls).append(" times no word back for 3 s (ridden out, not fallen back)");
+                if (p.udpKeysHeld > 0) sb.append(", ").append(p.udpKeysHeld).append(" updates held while one in full was on its way");
+                p.udpStalls = 0; p.udpKeysHeld = 0;
+            }
             if (p.watch.chokes > 0) {
                 sb.append("; link filled up (round trip up to ").append(p.watch.worstMs).append(" ms, usually ").append(p.watch.usualMs)
                   .append(" ms): updates limited ").append(p.watch.chokes).append(" times").append(p.watch.bloated ? ", still filling" : "");
@@ -835,7 +847,13 @@ public final class HostSession {
             if (now - p.lastUpdateAt > 500) p.ackAt = now;
             p.lastUpdateAt = now;
             boolean wantUdp = Conn.udp && udpHost != null && p.udpReady && p.udpAddress != null;
-            if (p.udp && (!wantUdp || now - p.ackAt > 3000)) {
+            if (p.udp && wantUdp && p.conn.udpOnly() && now - p.ackAt > 3000) {
+                // Connected by UDP alone: the "TCP road" is the same road (a stream over UDP), so falling back to it
+                // only queues 30 updates a second behind its retransmissions, the round trip climbing to seconds.
+                // Stay on UDP: updates keep coming once datagrams get through again (in full if need be, below).
+                p.ackAt = now;
+                p.udpStalls++;
+            } else if (p.udp && (!wantUdp || now - p.ackAt > 3000)) {
                 p.udp = false;
                 p.udpOffAt = now;
                 p.udpFallbacks++;
@@ -860,6 +878,23 @@ public final class HostSession {
             boolean key = enc.lastKey;
             if (g.size() > 1) sharedSends += g.size() - 1;
             for (Player p : g) {
+                boolean sameRoad = p.udp && p.conn.udpOnly();
+                if (key && sameRoad) {
+                    // In full, connected by UDP alone: by UDP too, not by the stream (where it would hold up
+                    // everything behind it for seconds: a big battle's update in full is tens of KB). One may be
+                    // lost, so another goes if none has been acknowledged within a round trip or so; meanwhile
+                    // nothing is sent to this player (what could they build it on?).
+                    long wait = keyWait(p.conn.rttMs());
+                    if (now - p.udpKeyAt < wait && p.ackTick < p.udpKeyTick) { p.udpKeysHeld++; continue; }
+                    udpHost.update(p, s.tick, data);
+                    p.udpKeyAt = now;
+                    p.udpKeyTick = s.tick;
+                    p.needKey = false;
+                    p.keysSent++;
+                    p.sinceKey = 0;
+                    p.updatesByUdp++;
+                    continue;
+                }
                 if (key || !p.udp) {
                     // In full, or on the TCP road: by TCP. It will arrive, so the next one can be built on it at once.
                     if (p.conn.sendDroppable(Msg.SNAPSHOT_D, data)) {
@@ -977,6 +1012,9 @@ public final class HostSession {
     }
 
     /** True if this player is packed for alone: sharing is off, or their updates may be cut down (see Budget). */
+    /** How long to wait for an update in full sent by UDP to be acknowledged before sending another (ms). */
+    static long keyWait(int rttMs) { return rttMs < 0 ? 1000 : Math.max(400, Math.min(2000, rttMs + 250)); }
+
     static boolean alone(Player p, boolean shareAll) { return !shareAll || p.budget.limited(); }
 
     /** Give a player a packer (taking an update in full on it now): what it has read so far no longer counts. */

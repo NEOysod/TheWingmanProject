@@ -428,6 +428,23 @@ public class NetTest {
             }
             check("a joiner connects by UDP alone and is let in (" + link.how + ", " + link.describeUdp() + ")", only != null && "UDP only".equals(link.how) && link.getConn().udpOnly());
             check("its updates still go by the UDP side road, to the port it connected to (" + link.describeUdp() + ")", link.describeUdp().startsWith("connected by UDP only; UDP open"));
+            {   // and its updates in full too: on the stream (the same road) one would hold up everything behind it
+                only.needsSync = false;
+                SnapshotCodec.Decoder od = new SnapshotCodec.Decoder();
+                int keysByUdp = 0, byStream = 0;
+                long kEnd2 = System.currentTimeMillis() + 3000;
+                for (int f = 0; System.currentTimeMillis() < kEnd2 && keysByUdp < 2; f++) {
+                    advance(cs, cs.tick + 1, 1 / 60f);
+                    host.pump();
+                    if (f == 20) { link.getConn().send(Msg.NEED_KEY, Msg.EMPTY); Thread.sleep(50); host.pump(); }
+                    host.broadcastUpdate(cs);
+                    Thread.sleep(15);
+                    Conn.Packet tp; while ((tp = link.getConn().poll()) != null) if (tp.type == Msg.SNAPSHOT_D) byStream++;
+                    byte[] u; while ((u = link.pollUpdate()) != null) { if (u[0] == 1) keysByUdp++; if (od.decode(u) != null) link.ack(od.ackEpoch(), od.ackTick()); }
+                }
+                check("connected by UDP alone, updates in full go by UDP as well, asked for or not (" + keysByUdp + " by UDP, " + byStream + " by the stream; " + host.describeUpdates() + ")",
+                        keysByUdp >= 2 && byStream == 0);
+            }
             link.disconnect();
             ClientLink.udpOnly = false;
             long oGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < oGone && host.getPlayers().contains(only)) { host.pump(); Thread.sleep(10); }

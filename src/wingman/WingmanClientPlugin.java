@@ -674,7 +674,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
                     + " ms later than the promptest ones (over " + lateN + " updates)");
             if (bufferedFrames > 0) Dbg.info(WingmanClientPlugin.class, "Wingman jitter buffer: other ships shown " + Math.round(1000f * bufferClock.delay)
-                    + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived");
+                    + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived"
+                    + (bufferClock.queued() >= 0.15f ? "; updates now come " + Math.round(1000f * bufferClock.queued()) + " ms later than at their promptest this battle (waiting in a queue on the way, most likely: the road carries less than is sent)" : ""));
             bufferedFrames = 0; bufferedBetween = 0;
             lateSum = 0f; lateN = 0; reconChecks = 0; reconMisses = 0;
             ownErrSum = 0f; ownErrN = 0; ownWorst = 0f; ownSnaps = 0;

@@ -302,6 +302,7 @@ public final class ReliableUdp {
         private void cut(long now) {
             if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
             lastCutAt = now;
+            lossCuts++;
             // To 70% (as CUBIC, Windows' own TCP), not half: on a long link a lost datagram is more often bad luck
             // than a full road, and halving over and over left a far-away player a trickle.
             ssthresh = Math.max(CWND_MIN, (int) (cwnd * 0.7));
@@ -328,7 +329,7 @@ public final class ReliableUdp {
             for (Seg s : inFlight.values()) {
                 if (!s.sacked && now - s.sentAt > s.rto) { resend(s, now, true); timedOut = true; }
             }
-            if (timedOut) cut(now);
+            if (timedOut) { timeouts++; cut(now); }
             while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {
                 byte[] data = unsent.poll();
                 unsentBytes -= data.length;
@@ -352,6 +353,15 @@ public final class ReliableUdp {
 
         /** Round trip as measured (ms), or -1. */
         int rttMs() { return srtt < 0 ? -1 : (int) srtt; }
+
+        public volatile long timeouts, lossCuts;
+
+        /** For the traffic lines: how this connection is faring. */
+        synchronized String describe() {
+            return String.format("round trip %d ms (least %d), window %d, %d KB in flight, %d KB waiting%s, %d sent again (%d timed out), %d cuts for loss, %d for delay",
+                    (int) srtt, (int) minRtt, (int) cwnd, inFlightBytes / 1024, unsentBytes / 1024,
+                    unsentSince == 0 ? "" : " (" + (System.currentTimeMillis() - unsentSince) + " ms)", retransmits, timeouts, lossCuts, queueCuts);
+        }
     }
 
     // ---- the joiner's end ----

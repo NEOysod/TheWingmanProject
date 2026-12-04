@@ -63,6 +63,9 @@ public final class Conn {
     }
 
     /** True if this connection runs on UDP alone. */
+    /** On a connection by UDP alone, how its stream is faring (see ReliableUdp.Stream.describe); else null. */
+    public String describeStream() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).describe() : null; }
+
     public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
 
     /** For tests: the connection by UDP alone this runs on, or null. */

@@ -54,12 +54,26 @@ public final class Udp {
     public static final class Host {
         private final DatagramSocket socket;
         private final ConcurrentHashMap<Long, HostSession.Player> byToken = new ConcurrentHashMap<Long, HostSession.Player>();
-        private final LinkedBlockingQueue<DatagramPacket> out = new LinkedBlockingQueue<DatagramPacket>();
+        /** Position updates waiting to go out, and when each was queued. */
+        private final LinkedBlockingQueue<Waiting> out = new LinkedBlockingQueue<Waiting>();
+        /** Everything else (the UDP-only connections' streams, answers to hellos): goes before any update. */
+        private final java.util.concurrent.ConcurrentLinkedQueue<DatagramPacket> first = new java.util.concurrent.ConcurrentLinkedQueue<DatagramPacket>();
+        private static final class Waiting { final DatagramPacket d; final long at; Waiting(DatagramPacket d, long at) { this.d = d; this.at = at; } }
+        private static final Waiting WAKE = new Waiting(null, 0);
+        /**
+         * An update that has waited this long here is not sent: the upload isn't keeping up (the game hands the
+         * socket more than the line takes), and sending it anyway would only make every later one as late. (Until
+         * now up to 4000 waited: on a host whose upload a big battle filled, many seconds' worth, everything the
+         * joiner saw that late and its round trip 10 s, the connection's own datagrams waiting in the same queue.)
+         */
+        static final long STALE_MS = 250;
+        /** For the log: the longest an update waited here, and how many were too old to send, since last asked. */
+        public volatile long longestWaitMs, stale;
         private volatile boolean closed;
         public volatile long datagramsIn, datagramsOut, dropped;
         /** Joiners connected by UDP alone (see ReliableUdp): their connections, on this same socket. */
         final ReliableUdp.Listener streams = new ReliableUdp.Listener(new ReliableUdp.Wire() {
-            public void send(byte[] d, SocketAddress to) { queue(new DatagramPacket(d, d.length, to)); }
+            public void send(byte[] d, SocketAddress to) { queueFirst(new DatagramPacket(d, d.length, to)); }
         });
 
         Host(int port) throws IOException {
@@ -97,7 +111,7 @@ public final class Udp {
                         byte[] pong = new byte[HEAD];
                         putLong(pong, 0, p.token);
                         pong[8] = PONG;
-                        queue(new DatagramPacket(pong, pong.length, d.getSocketAddress()));
+                        queueFirst(new DatagramPacket(pong, pong.length, d.getSocketAddress()));
                     } else if ((kind == ACK || kind == INPUT || kind == INPUTS) && len >= HEAD + 8) {
                         p.ack(getInt(buf, HEAD), getInt(buf, HEAD + 4));
                         if (kind == INPUT && len > HEAD + 8 && len < HEAD + 8 + 256) {
@@ -123,14 +137,35 @@ public final class Udp {
 
         private void queue(DatagramPacket d) {
             if (out.size() > 4000) { dropped++; return; } // the network is not taking them: these are the kind that may be lost
-            out.add(d);
+            out.add(new Waiting(d, System.currentTimeMillis()));
+        }
+
+        private void queueFirst(DatagramPacket d) {
+            if (first.size() > 4000) { dropped++; return; }
+            first.add(d);
+            out.add(WAKE);
+        }
+
+        /** The host's own sending, for the log (null if nothing to say). */
+        public String describeSending() {
+            long w = longestWaitMs, st = stale;
+            longestWaitMs = 0; stale = 0;
+            if (w < 50 && st == 0) return null;
+            return "updates waited up to " + w + " ms to leave this PC" + (st > 0 ? ", " + st + " pieces were " + STALE_MS + " ms old by then and not sent (the upload is full)" : "");
         }
 
         private void send() {
             while (!closed) {
                 try {
-                    DatagramPacket d = out.poll(500, TimeUnit.MILLISECONDS);
-                    if (d == null) continue;
+                    DatagramPacket d = first.poll();
+                    if (d == null) {
+                        Waiting w = out.poll(500, TimeUnit.MILLISECONDS);
+                        if (w == null || w == WAKE) continue;
+                        long waited = System.currentTimeMillis() - w.at;
+                        if (waited > longestWaitMs) longestWaitMs = waited;
+                        if (waited > STALE_MS) { stale++; continue; }
+                        d = w.d;
+                    }
                     socket.send(d);
                     datagramsOut++;
                     NetStats.wireOut(d.getLength());

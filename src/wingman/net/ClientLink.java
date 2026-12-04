@@ -267,7 +267,7 @@ public final class ClientLink {
         Udp.Client u = udp;
         Conn c = conn;
         String how = c != null && c.udpOnly() ? "connected by UDP only; " : "";
-        if (!how.isEmpty()) return how + describeSideRoad(u);
+        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream();
         return describeSideRoad(u);
     }
 
