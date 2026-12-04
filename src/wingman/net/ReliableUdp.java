@@ -46,9 +46,12 @@ public final class ReliableUdp {
     /** Data in one datagram (with the head, well under what any link or VPN passes whole). */
     static final int SEGMENT = 1100;
     /** Bytes a writer may have waiting before write() blocks. */
-    static final int BUFFER = 512 * 1024;
+    // (Was 512 KB: on a link that carried less than a big battle sent, that much waiting was ten seconds of
+    // backlog, the round trip went to 10 s and everything sent by this connection came that late. Now it is little
+    // more than a socket's send buffer, and position updates aren't queued behind a backlog at all: see waitingMs.)
+    static final int BUFFER = 96 * 1024;
     static final long OPEN_MS = 6000, IDLE_MS = 20000, KEEPALIVE_MS = 1000;
-    static final int CWND_START = 16, CWND_MAX = 2048, CWND_MIN = 4, MAX_EARLY = 4096;
+    static final int CWND_START = 16, CWND_MAX = 2048, CWND_MIN = 12, MAX_EARLY = 4096;
     static final long RTO_MIN = 200, RTO_MAX = 1500;
 
     /** For tests: the share of datagrams dropped on the way out, on purpose. */
@@ -160,6 +163,16 @@ public final class ReliableUdp {
             return n;
         }
 
+        /** Since when data has been waiting to go out for want of room in the window (0: none waiting). */
+        private volatile long unsentSince;
+
+        /**
+         * How long data has been waiting for room to go out (ms; 0 if none is): the road is full. Conn skips
+         * position updates while it is (as it does when a socket's send buffer is full), rather than queue them
+         * behind what can't go yet.
+         */
+        long waitingMs(long now) { long t = unsentSince; return t == 0 ? 0 : now - t; }
+
         public void write(byte[] b, int off, int len) throws IOException {
             synchronized (this) {
                 while (!closed && unsentBytes + inFlightBytes > BUFFER) {
@@ -170,6 +183,7 @@ public final class ReliableUdp {
                     int n = Math.min(SEGMENT, len - at);
                     byte[] seg = new byte[n];
                     System.arraycopy(b, off + at, seg, 0, n);
+                    if (unsent.isEmpty()) unsentSince = System.currentTimeMillis();
                     unsent.add(seg);
                     unsentBytes += n;
                 }
@@ -260,10 +274,27 @@ public final class ReliableUdp {
             if (any) notifyAll();
         }
 
+        /** The lowest round trip of late (ms; slowly forgotten, so a changed route is learned): the road empty. */
+        private double minRtt = -1;
+        private long minRttAt, queueCutAt;
+        public volatile long queueCuts;
+
         private void sampleRtt(long r) {
             if (r < 0) return;
+            long now = System.currentTimeMillis();
             if (srtt < 0) { srtt = r; rttvar = r / 2.0; }
             else { rttvar = 0.75 * rttvar + 0.25 * Math.abs(srtt - r); srtt = 0.875 * srtt + 0.125 * r; }
+            if (minRtt < 0 || r <= minRtt || now - minRttAt > 10000) { minRtt = r; minRttAt = now; }
+            // Filling a queue on the way (a router's, a VPN's), not the road: the round trip climbs while nothing is
+            // lost yet, and waiting for a loss to back off (as TCP does) means seconds of backlog first: the 10 s
+            // round trips of a stress test. So the window shrinks a little each round trip while the round trip
+            // stands well over the road's own, and grows again (as ever) once it is back.
+            if (r > minRtt + Math.max(80, minRtt * 0.5) && now - queueCutAt > Math.max(100, (long) srtt)) {
+                queueCutAt = now;
+                queueCuts++;
+                cwnd = Math.max(4, cwnd * 0.85); // (lower than after a loss: a narrow road needs a small window to stay unqueued)
+                ssthresh = Math.max(4, (int) cwnd);
+            }
         }
 
         private long rto() { return srtt < 0 ? 1000 : Math.max(RTO_MIN, Math.min(RTO_MAX, (long) (srtt + 4 * rttvar))); }
@@ -271,8 +302,10 @@ public final class ReliableUdp {
         private void cut(long now) {
             if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
             lastCutAt = now;
-            ssthresh = Math.max(CWND_MIN, (int) (cwnd / 2));
-            cwnd = Math.max(CWND_MIN, cwnd / 2);
+            // To 70% (as CUBIC, Windows' own TCP), not half: on a long link a lost datagram is more often bad luck
+            // than a full road, and halving over and over left a far-away player a trickle.
+            ssthresh = Math.max(CWND_MIN, (int) (cwnd * 0.7));
+            cwnd = Math.max(CWND_MIN, cwnd * 0.7);
         }
 
         /** Sends a segment again; 'backOff' (after a timeout): it waits twice as long for its ack next time. */
@@ -299,6 +332,7 @@ public final class ReliableUdp {
             while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {
                 byte[] data = unsent.poll();
                 unsentBytes -= data.length;
+                if (unsent.isEmpty()) unsentSince = 0;
                 Seg s = new Seg(nextSeq++, data);
                 s.sends = 1;
                 s.sentAt = now;

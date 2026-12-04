@@ -3,7 +3,10 @@ package wingman.net;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.SocketAddress;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Random;
 
 /** The UDP-only connection (ReliableUdp): every byte arrives, in order, both ways, on a clean and on a lossy road. */
@@ -111,8 +114,81 @@ public class UdpStreamTest {
                 && !JoinCode.global(java.net.InetAddress.getByName("fd00::1").getAddress()));
     }
 
+    /**
+     * A road narrower than what is sent, with a deep queue before it (a router's or VPN's buffer): host to joiner
+     * carries 'rate' bytes a second and holds up to 'depth' bytes waiting; more is dropped.
+     */
+    static final class NarrowRoad {
+        final DatagramSocket outside;
+        volatile SocketAddress joiner;
+        final java.util.concurrent.LinkedBlockingQueue<byte[]> queue = new java.util.concurrent.LinkedBlockingQueue<byte[]>();
+        final java.util.concurrent.atomic.AtomicInteger queued = new java.util.concurrent.atomic.AtomicInteger();
+        NarrowRoad(int port, final int hostPort, final int rate, final int depth) throws Exception {
+            outside = new DatagramSocket(port);
+            final DatagramSocket toHost = new DatagramSocket();
+            final java.net.InetSocketAddress host = new java.net.InetSocketAddress("127.0.0.1", hostPort);
+            daemon(new Runnable() { public void run() { // joiner -> host: as it comes
+                byte[] b = new byte[4096];
+                while (!outside.isClosed()) try { DatagramPacket d = new DatagramPacket(b, b.length); outside.receive(d); joiner = d.getSocketAddress(); toHost.send(new DatagramPacket(b, d.getLength(), host)); } catch (Exception e) { return; }
+            } });
+            daemon(new Runnable() { public void run() { // host -> the queue
+                byte[] b = new byte[4096];
+                while (!toHost.isClosed()) try {
+                    DatagramPacket d = new DatagramPacket(b, b.length); toHost.receive(d);
+                    if (queued.get() + d.getLength() > depth) continue; // full: dropped
+                    queue.add(Arrays.copyOf(b, d.getLength())); queued.addAndGet(d.getLength());
+                } catch (Exception e) { return; }
+            } });
+            daemon(new Runnable() { public void run() { // the queue -> joiner, 'rate' bytes a second
+                while (!outside.isClosed()) try {
+                    byte[] d = queue.take(); queued.addAndGet(-d.length);
+                    Thread.sleep(Math.max(1, d.length * 1000L / rate));
+                    if (joiner != null) outside.send(new DatagramPacket(d, d.length, joiner));
+                } catch (Exception e) { return; }
+            } });
+        }
+        static void daemon(Runnable r) { Thread t = new Thread(r); t.setDaemon(true); t.start(); }
+    }
+
+    /** Position updates sent faster than the road carries, with a message that must arrive among them: how late it comes. */
+    static void narrowRoad() throws Exception {
+        int hostPort = 24951, roadPort = 24952;
+        Host host = new Host(hostPort);
+        NarrowRoad road = new NarrowRoad(roadPort, hostPort, 40 * 1024, 400 * 1024); // 40 KB/s, a 10 s deep queue
+        Conn joiner = new Conn(ReliableUdp.connect("127.0.0.1", roadPort));
+        Conn hostEnd = new Conn(host.listener.accept());
+        byte[] update = new byte[2000];
+        new Random(3).nextBytes(update); // (not compressible)
+        long start = System.currentTimeMillis(), lastPing = 0, nextUpdate = start;
+        List<Long> late = new ArrayList<Long>();
+        int updatesIn = 0, sent = 0, skipped = 0;
+        while (System.currentTimeMillis() - start < 20000) {
+            long now = System.currentTimeMillis();
+            if (now >= nextUpdate) { nextUpdate += 33; if (hostEnd.sendDroppable((byte) 98, update)) sent++; else skipped++; } // 60 KB/s offered
+            if (now - lastPing >= 500) { lastPing = now; byte[] t = new byte[8]; ReliableUdp.putLong(t, 0, now); hostEnd.send((byte) 97, t); }
+            Conn.Packet p;
+            while ((p = joiner.poll()) != null) {
+                if (p.type == 97) late.add(System.currentTimeMillis() - ReliableUdp.getLong(p.data, 0));
+                else if (p.type == 98) updatesIn++;
+            }
+            Thread.sleep(2);
+        }
+        Collections.sort(late);
+        long p90 = late.isEmpty() ? 99999 : late.get(late.size() * 9 / 10), worst = late.isEmpty() ? 99999 : late.get(late.size() - 1);
+        ReliableUdp.Stream st = (ReliableUdp.Stream) hostEndIo(hostEnd);
+        check("a road narrower than the updates: what must arrive stays prompt (90% within " + p90 + " ms, worst " + worst + " ms; "
+                + updatesIn + " of " + (sent + skipped) + " updates arrived, " + skipped + " skipped as the road was full; window shrunk for a queue " + (st == null ? "?" : st.queueCuts) + " times)",
+                p90 < 1000 && updatesIn > 300);
+        joiner.close("done");
+        host.close();
+        road.outside.close();
+    }
+
+    static Object hostEndIo(Conn c) { try { return c.udpStreamForTest(); } catch (Throwable t) { return null; } }
+
     public static void main(String[] a) throws Exception {
         codes();
+        narrowRoad();
         int port = 24931;
         Host host = new Host(port);
         both("clean road", host, port, 2 * 1024 * 1024, 0, 20000);

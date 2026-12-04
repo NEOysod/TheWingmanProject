@@ -65,6 +65,9 @@ public final class Conn {
     /** True if this connection runs on UDP alone. */
     public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
 
+    /** For tests: the connection by UDP alone this runs on, or null. */
+    public Object udpStreamForTest() { return udpStream(); }
+
     /** The connection by UDP alone this runs on, or null. */
     ReliableUdp.Stream udpStream() { return io instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) io : null; }
 
@@ -377,7 +380,8 @@ public final class Conn {
         long now = System.currentTimeMillis();
         Packet head = outbox.peek();
         long stuck = writeStartedAt;
-        if ((head != null && now - head.at > BACKED_UP_MS) || (stuck != 0 && now - stuck > BACKED_UP_MS) || outbox.size() > 5000) {
+        if ((head != null && now - head.at > BACKED_UP_MS) || (stuck != 0 && now - stuck > BACKED_UP_MS) || outbox.size() > 5000
+                || (datagrams && ((ReliableUdp.Stream) io).waitingMs(now) > BACKED_UP_MS)) {
             NetStats.skipped();
             return false;
         }
