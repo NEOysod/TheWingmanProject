@@ -40,6 +40,8 @@ public final class ReliableUdp {
     /** Starts every datagram of these connections: "WGSTRM01". */
     static final long MAGIC = 0x5747_5354_524D_3031L;
     static final int SYN = 1, SYN_ACK = 2, DATA = 3, ACK = 4, FIN = 5;
+    /** From the host to a joiner's code (see JoinCode): opens the host's router for that joiner; answered by nothing. */
+    static final int PUNCH = 6;
     static final int HEAD = 8 + 8 + 1 + 4 + 4 + 4;
     /** Data in one datagram (with the head, well under what any link or VPN passes whole). */
     static final int SEGMENT = 1100;
@@ -56,6 +58,9 @@ public final class ReliableUdp {
     static long getLong(byte[] b, int at) { long v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | (b[at + i] & 0xFF); return v; }
     static void putInt(byte[] b, int at, int v) { b[at] = (byte) (v >>> 24); b[at + 1] = (byte) (v >>> 16); b[at + 2] = (byte) (v >>> 8); b[at + 3] = (byte) v; }
     static int getInt(byte[] b, int at) { return ((b[at] & 0xFF) << 24) | ((b[at + 1] & 0xFF) << 16) | ((b[at + 2] & 0xFF) << 8) | (b[at + 3] & 0xFF); }
+
+    /** True if a datagram is the host opening its router for a joiner (see JoinCode). For tests. */
+    public static boolean isPunch(byte[] b, int len) { return ours(b, len) && b[16] == PUNCH; }
 
     /** True if a datagram is one of these connections' (checked first by the host's UDP socket). */
     static boolean ours(byte[] b, int len) { return len >= HEAD && getLong(b, 0) == MAGIC; }
@@ -118,6 +123,28 @@ public final class ReliableUdp {
 
         void sendControl(int kind) { synchronized (this) { out(head(kind, nextSeq, 0)); ackOwed = false; } }
 
+        /** A control datagram to one place in particular (a SYN to each place a host might be). */
+        void sendControlTo(int kind, SocketAddress to) {
+            synchronized (this) {
+                byte[] b = head(kind, nextSeq, 0);
+                lastSentAt = System.currentTimeMillis();
+                if (testLoss > 0 && Math.random() < testLoss) return;
+                wire.send(b, to);
+            }
+        }
+
+        /** The UDP side road's datagrams, when it shares this connection's socket (see Udp.Client): sent as they are. */
+        void sendRaw(byte[] d) { wire.send(d, peer); }
+
+        /** Where the other side is now. */
+        SocketAddress peer() { return peer; }
+
+        /**
+         * The side road on this connection's socket, on a joiner: its datagrams (any not this connection's) are
+         * handed to it, and it is ticked as often as this socket is read.
+         */
+        volatile SideRoad side;
+
         // ---- the game's side (Conn's reader and writer threads) ----
 
         public int read(byte[] b, int off, int len) throws IOException {
@@ -164,6 +191,9 @@ public final class ReliableUdp {
         }
 
         public String remote() { return String.valueOf(peer) + " (UDP only)"; }
+
+        /** The joiner's own code, once known (for the host to paste when its router won't let us in): see JoinCode. */
+        public volatile JoinCode ownCode;
 
         // ---- the network's side ----
 
@@ -292,34 +322,78 @@ public final class ReliableUdp {
 
     // ---- the joiner's end ----
 
+    /** What shares a joiner's connection socket: the UDP side road (see Udp.Client). */
+    interface SideRoad {
+        void datagram(byte[] b, int len);
+        void tick();
+    }
+
     /** Opens a connection to the host by UDP alone. Blocks until it answers (or OPEN_MS passes). */
-    static RawIO connect(String address, int port) throws IOException {
+    static Stream connect(String address, int port) throws IOException {
+        InetSocketAddress host = new InetSocketAddress(address, port);
+        if (host.isUnresolved()) throw new IOException("unknown host " + address);
+        List<InetSocketAddress> one = new ArrayList<InetSocketAddress>();
+        one.add(host);
+        return connect(one, OPEN_MS, null);
+    }
+
+    /** Someone waiting on a connection being opened: told the joiner's own code when known (null: none can be made). */
+    public interface Opening { void ownCode(JoinCode code); }
+
+    /**
+     * Opens a connection to the host by UDP alone, trying every place it might be at once (a join code's IPv6 and
+     * IPv4); the first to answer is the host. Meanwhile asks a STUN server how the internet sees this socket, and
+     * tells 'opening' the joiner's own code, for the host to paste if its router won't let us in unasked (see
+     * JoinCode). Blocks until the host answers or 'openMs' passes.
+     */
+    static Stream connect(final List<InetSocketAddress> places, long openMs, final Opening opening) throws IOException {
+        if (places.isEmpty()) throw new IOException("nowhere to connect to");
         final DatagramSocket socket = new DatagramSocket();
         socket.setSoTimeout(10);
-        final SocketAddress host = new InetSocketAddress(address, port);
-        if (((InetSocketAddress) host).isUnresolved()) { socket.close(); throw new IOException("unknown host " + address); }
         long id = Double.doubleToLongBits(Math.random()) ^ (System.nanoTime() * 0x9E3779B97F4A7C15L);
         if (id == MAGIC) id++;
-        final Stream st = new Stream(id, host, new Wire() {
+        final Wire wire = new Wire() {
             public void send(byte[] d, SocketAddress to) {
-                try { socket.send(new DatagramPacket(d, d.length, to)); NetStats.wireOut(d.length); } catch (IOException e) { /* lost like any datagram */ }
+                try { socket.send(new DatagramPacket(d, d.length, to)); NetStats.wireOut(d.length); } catch (IOException e) { /* lost like any datagram */ } catch (RuntimeException e) { /* an address this PC can't send to (IPv6 without IPv6) */ }
             }
-        }, true) {
+        };
+        final Stream st = new Stream(id, places.get(0), wire, true) {
             @Override public void close() { super.close(); socket.close(); }
         };
+        final JoinCode.Asker stun = opening != null ? new JoinCode.Asker() : null;
         Thread t = new Thread(new Runnable() {
             public void run() {
                 byte[] buf = new byte[2048];
                 DatagramPacket d = new DatagramPacket(buf, buf.length);
                 long lastSyn = 0;
+                boolean told = false;
                 while (!st.closed) {
                     long now = System.currentTimeMillis();
-                    if (!st.open && now - lastSyn >= 250) { lastSyn = now; st.sendControl(SYN); }
+                    if (!st.open && now - lastSyn >= 250) { lastSyn = now; for (InetSocketAddress p : places) st.sendControlTo(SYN, p); }
+                    if (stun != null && !told) {
+                        stun.tick(wire);
+                        if (stun.done()) {
+                            told = true;
+                            JoinCode mine = new JoinCode();
+                            mine.joiner = true;
+                            mine.v6 = JoinCode.ownV6();
+                            mine.port = socket.getLocalPort();
+                            if (stun.mapped != null) {
+                                mine.v4 = new byte[] { stun.mapped[0], stun.mapped[1], stun.mapped[2], stun.mapped[3] };
+                                mine.v4port = (stun.mapped[4] & 0xFF) << 8 | (stun.mapped[5] & 0xFF);
+                            }
+                            if (!mine.empty()) st.ownCode = mine;
+                            try { opening.ownCode(mine.empty() ? null : mine); } catch (RuntimeException e) { /* theirs */ }
+                        }
+                    }
                     try {
                         d.setLength(buf.length);
                         socket.receive(d);
-                        NetStats.wireIn(d.getLength());
-                        if (ours(buf, d.getLength()) && getLong(buf, 8) == st.id) st.received(buf, d.getLength(), null);
+                        int len = d.getLength();
+                        NetStats.wireIn(len);
+                        if (JoinCode.isStunAnswer(buf, len)) { if (stun != null) stun.answer(buf, len); }
+                        else if (ours(buf, len)) { if (getLong(buf, 8) == st.id) st.received(buf, len, d.getSocketAddress()); }
+                        else { SideRoad side = st.side; if (side != null) side.datagram(buf, len); }
                     } catch (SocketTimeoutException e) {
                         // time to look at what is due
                     } catch (IOException e) {
@@ -328,13 +402,15 @@ public final class ReliableUdp {
                         // one bad datagram is nothing
                     }
                     synchronized (st) { st.pump(System.currentTimeMillis()); }
+                    SideRoad side = st.side;
+                    if (side != null) try { side.tick(); } catch (RuntimeException e) { /* its own trouble */ }
                 }
                 socket.close();
             }
         }, "Wingman-udp-stream");
         t.setDaemon(true);
         t.start();
-        long until = System.currentTimeMillis() + OPEN_MS;
+        long until = System.currentTimeMillis() + openMs;
         synchronized (st) {
             while (!st.open && !st.closed && System.currentTimeMillis() < until) {
                 try { st.wait(50); } catch (InterruptedException e) { break; }
@@ -342,11 +418,14 @@ public final class ReliableUdp {
             if (!st.open) {
                 st.closed = true;
                 socket.close();
-                throw new IOException("no answer by UDP within " + (OPEN_MS / 1000) + " s");
+                throw new IOException("no answer by UDP within " + (openMs / 1000) + " s");
             }
         }
         return st;
     }
+
+    /** Stops a connection being opened (the player gave up waiting): connect() then fails at once. */
+    static void giveUp(Stream st) { if (st != null) st.close("given up", false); }
 
     // ---- the host's end ----
 
@@ -359,6 +438,21 @@ public final class ReliableUdp {
         /** Connections at once, open or opening: more SYNs than this are ignored. */
         static final int MAX_STREAMS = 64;
 
+        /** Asks how the internet sees the host's UDP socket (for its join code). */
+        final JoinCode.Asker stun = new JoinCode.Asker();
+        /** Joiners' places the host is sending to, so its router lets them in (see JoinCode), and until when. */
+        private final ConcurrentHashMap<SocketAddress, Long> punching = new ConcurrentHashMap<SocketAddress, Long>();
+        private long punchedAt;
+
+        /** Sends to a joiner's places for 'ms', four times a second, until it is connected. */
+        void punch(List<InetSocketAddress> places, long ms) {
+            long until = System.currentTimeMillis() + ms;
+            for (InetSocketAddress p : places) punching.put(p, until);
+        }
+
+        /** True while sending to some joiner's code. */
+        boolean punching() { return !punching.isEmpty(); }
+
         Listener(Wire wire) {
             this.wire = wire;
             Thread t = new Thread(new Runnable() {
@@ -366,6 +460,20 @@ public final class ReliableUdp {
                     while (!closed) {
                         try { Thread.sleep(10); } catch (InterruptedException e) { return; }
                         long now = System.currentTimeMillis();
+                        try { stun.tick(Listener.this.wire); } catch (RuntimeException e) { /* no STUN then */ }
+                        if (!punching.isEmpty() && now - punchedAt >= 250) {
+                            punchedAt = now;
+                            byte[] b = new byte[HEAD];
+                            putLong(b, 0, MAGIC);
+                            b[16] = (byte) PUNCH;
+                            for (Iterator<java.util.Map.Entry<SocketAddress, Long>> it = punching.entrySet().iterator(); it.hasNext();) {
+                                java.util.Map.Entry<SocketAddress, Long> e = it.next();
+                                boolean met = false;
+                                for (Stream s : streams.values()) if (e.getKey().equals(s.peer())) met = true;
+                                if (met || now > e.getValue()) { it.remove(); continue; }
+                                Listener.this.wire.send(b, e.getKey());
+                            }
+                        }
                         for (Iterator<Stream> it = streams.values().iterator(); it.hasNext();) {
                             Stream s = it.next();
                             synchronized (s) { s.pump(now); }

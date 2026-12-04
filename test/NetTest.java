@@ -480,6 +480,64 @@ public class NetTest {
             long tGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < tGone && host.getPlayers().contains(viaTunnel)) { host.pump(); Thread.sleep(10); }
             outside.close();
             for (java.net.DatagramSocket f : flows.values()) f.close();
+
+            // by a join code: every place in it tried at once (here IPv6 ::1 and IPv4 127.0.0.1); the side road on the same socket
+            JoinCode hc = new JoinCode();
+            hc.v6 = java.net.InetAddress.getByName("::1").getAddress();
+            hc.port = port;
+            hc.v4 = new byte[] { 127, 0, 0, 1 };
+            hc.v4port = port;
+            check("a host's join code is not taken for a joiner's", host.letIn(hc.encode()) != null);
+            ClientLink.udpOnly = true; // (straight to UDP: as when the host's router won't let TCP in)
+            link.connect(hc.encode(), 0, "ByCode", MODS, "", "");
+            HostSession.Player byCode = null;
+            long cEnd = System.currentTimeMillis() + 15000;
+            String seenOwn = null;
+            while (System.currentTimeMillis() < cEnd && (byCode == null || !link.describeUdp().contains("UDP open"))) {
+                host.pump();
+                if (link.ownCode != null) seenOwn = link.ownCode;
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("ByCode")) byCode = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            ClientLink.udpOnly = false;
+            check("a joiner connects by the host's code (" + link.how + "; " + link.describeUdp() + "; " + link.getState() + " " + link.getError() + ")", byCode != null && link.how.startsWith("UDP only, by code") && link.describeUdp().contains("UDP open"));
+            link.disconnect();
+            long cGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < cGone && host.getPlayers().contains(byCode)) { host.pump(); Thread.sleep(10); }
+
+            // the host pastes a joiner's code: it sends to that joiner (opening its router), and stops once it is in
+            final java.net.DatagramSocket waiting = new java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1"));
+            waiting.setSoTimeout(2000);
+            JoinCode jc = new JoinCode();
+            jc.joiner = true;
+            jc.v4 = new byte[] { 127, 0, 0, 1 };
+            jc.v4port = waiting.getLocalPort();
+            String letWhy = host.letIn(jc.encode());
+            java.net.DatagramPacket punch = new java.net.DatagramPacket(new byte[100], 100);
+            boolean punched = false;
+            try { waiting.receive(punch); punched = ReliableUdp.isPunch(punch.getData(), punch.getLength()); } catch (java.io.IOException e) { /* none came */ }
+            check("the host pastes a joiner's code and sends to it (" + letWhy + ")", letWhy == null && punched && host.lettingIn());
+            waiting.close();
+            check("a mistyped code is refused with a reason", host.letIn("WM-12345-67890") != null);
+
+            // a joiner whose host never pastes its code: it shows its own code, and stops at once when the player gives up
+            ClientLink.udpOnly = true;
+            JoinCode nowhere = new JoinCode();
+            nowhere.v4 = new byte[] { 127, 0, 0, 1 };
+            nowhere.v4port = port + 3; // nothing there
+            link.connect(nowhere.encode(), 0, "Waiting", MODS, "", "");
+            long wEnd = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < wEnd && link.ownCode == null && link.ownCodeProblem == null) Thread.sleep(20);
+            String own = link.ownCode;
+            JoinCode ownDecoded = own == null ? null : JoinCode.decode(own);
+            // (On a PC with IPv6 or the internet, a code; here, with neither, the reason there is none.)
+            check("waiting on a host's code, the joiner's own code is shown for the host to paste, or why there is none (" + (own == null ? link.ownCodeProblem : own.length() + " characters") + ")",
+                    ownDecoded != null && ownDecoded.joiner || own == null && link.ownCodeProblem != null);
+            link.disconnect();
+            Thread.sleep(300);
+            check("giving up stops the wait at once", link.getState() == ClientLink.State.IDLE && link.ownCode == null);
+            ClientLink.udpOnly = false;
         }
 
         // side channels

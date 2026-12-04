@@ -50,7 +50,9 @@ and in a campaign friends can connect as soon as you load your save, while you a
    - a port forward on your router (TCP and UDP 24816),
    - a tunnel such as **playit.gg**: its free tier passes UDP only, and that is enough. Make a UDP tunnel to
      local port 24816 and give friends the address and port playit shows (for example `name.at.ply.gg:12345`).
-     Joiners type it as it is; when TCP can't get through, Wingman connects by UDP alone by itself.
+     Joiners type it as it is; when TCP can't get through, Wingman connects by UDP alone by itself,
+   - or nothing at all: a **join code** (COPY JOIN CODE in the CO-OP panel on the map while hosting), see
+     "By join code" under Connecting.
 2. **Give them your address.** Open the CO-OP panel on the title screen; your addresses are listed there.
    For Radmin, it is the one starting with 26. They are not shown during a battle unless you switch on
    "Show my addresses in battle", so they don't end up on a stream or a screenshot.
@@ -384,6 +386,19 @@ needed.
 
 **Over the internet without a virtual LAN** the host forwards TCP and UDP 24816 on their router to their PC
 and gives friends their public address. Set a password.
+
+**By join code, with no virtual LAN, tunnel or port forward.** While you host, the CO-OP panel on the map (top
+right) has COPY JOIN CODE: it copies a code like `WM-4G1PS-...` holding your IPv6 address and the public IPv4
+address and port your router shows (asked of a public STUN server). Friends paste it (Ctrl+V) where the host
+address goes and press CONNECT.
+- If your router lets them straight in (many do for IPv6), that's it.
+- If not, after a few seconds their game shows **their own code** with COPY MY CODE. They send it to you; you
+  copy it and click **LET IN BY CODE**. Both games then send to each other at once, each router takes the other's
+  datagrams for answers, and they are in within seconds ("hole punching"). Their game waits up to 3 minutes for you.
+- Works best when both of you have IPv6 (check at test-ipv6.com). Without it, it depends on both routers: it
+  fails behind an ISP that shares one public IPv4 address between many customers (common on mobile). Then use a
+  virtual LAN or playit.gg as before.
+- The connection then runs by UDP alone, updates and controls on the same socket.
 
 **Through playit.gg (or any tunnel that passes only UDP)** the host makes a UDP tunnel to local port 24816 and
 gives friends the tunnel's address with its port. Nothing else is set on the host: it answers both kinds of

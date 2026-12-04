@@ -75,7 +75,44 @@ public class UdpStreamTest {
         ReliableUdp.testLoss = 0;
     }
 
+    static void codes() throws Exception {
+        JoinCode c = new JoinCode();
+        c.v6 = java.net.InetAddress.getByName("2403:6200:1:2:3:4:5:6").getAddress();
+        c.port = 24816;
+        c.v4 = new byte[] { (byte) 183, 88, 1, 2 };
+        c.v4port = 50123;
+        String text = c.encode();
+        JoinCode d = JoinCode.decode(text);
+        check("a host's code reads back the same (" + text.length() + " characters, fits the 64 of the address box)", d != null && !d.joiner && Arrays.equals(d.v6, c.v6) && d.port == 24816
+                && Arrays.equals(d.v4, c.v4) && d.v4port == 50123 && text.length() <= 64);
+        check("typed in lower case, with I, L and O for 1 and 0: still read", JoinCode.decode(text.toLowerCase().replace('1', 'l').replace('0', 'o')) != null);
+        String typo = text.substring(0, 10) + (text.charAt(10) == 'A' ? 'B' : 'A') + text.substring(11);
+        check("one character wrong: caught, not misread", JoinCode.decode(typo) == null);
+        check("cut short: caught", JoinCode.decode(text.substring(0, text.length() - 4)) == null);
+        JoinCode only6 = new JoinCode(); only6.v6 = c.v6; only6.port = 24816; only6.joiner = true;
+        JoinCode r = JoinCode.decode(only6.encode());
+        check("a joiner's code with IPv6 alone reads back as a joiner's", r != null && r.joiner && r.v4 == null && r.places().size() == 1);
+        check("an address is not taken for a code", JoinCode.decode("26.12.34.56:24816") == null && !JoinCode.looksLikeCode("[2001:db8::1]:24816") && !JoinCode.looksLikeCode("wmhost.example.com"));
+        // a STUN answer as a server sends it (XOR-MAPPED-ADDRESS for 183.88.1.2:50123)
+        byte[] tx = new byte[12];
+        byte[] ans = new byte[32];
+        ans[0] = 1; ans[1] = 1; ans[3] = 12;
+        ReliableUdp.putInt(ans, 4, JoinCode.STUN_COOKIE);
+        System.arraycopy(tx, 0, ans, 8, 12);
+        ans[20] = 0; ans[21] = 0x20; ans[23] = 8; ans[25] = 1;
+        int xport = 50123 ^ (JoinCode.STUN_COOKIE >>> 16);
+        ans[26] = (byte) (xport >>> 8); ans[27] = (byte) xport;
+        byte[] ip = { (byte) 183, 88, 1, 2 };
+        for (int i = 0; i < 4; i++) ans[28 + i] = (byte) (ip[i] ^ (JoinCode.STUN_COOKIE >>> (24 - 8 * i)));
+        byte[] m = JoinCode.stunMapped(ans, ans.length);
+        check("a STUN server's answer gives the address and port the internet sees", m != null && (m[0] & 0xFF) == 183 && m[1] == 88 && m[2] == 1 && m[3] == 2 && ((m[4] & 0xFF) << 8 | (m[5] & 0xFF)) == 50123);
+        check("a global IPv6 address counts; local, Teredo and 6to4 ones don't", JoinCode.global(c.v6) && !JoinCode.global(java.net.InetAddress.getByName("fe80::1").getAddress())
+                && !JoinCode.global(java.net.InetAddress.getByName("2001:0:1::1").getAddress()) && !JoinCode.global(java.net.InetAddress.getByName("2002:1::1").getAddress())
+                && !JoinCode.global(java.net.InetAddress.getByName("fd00::1").getAddress()));
+    }
+
     public static void main(String[] a) throws Exception {
+        codes();
         int port = 24931;
         Host host = new Host(port);
         both("clean road", host, port, 2 * 1024 * 1024, 0, 20000);

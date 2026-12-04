@@ -402,6 +402,44 @@ public final class HostSession {
         }
     }
 
+    /**
+     * This host's join code (see JoinCode): its IPv6 address and the public IPv4 address and port its router shows,
+     * once a STUN server has answered (a second or two after hosting starts). Null while there is nothing to put
+     * in one (no IPv6, no answer yet, or UDP off).
+     */
+    public String joinCode() {
+        Udp.Host u = udpHost;
+        if (u == null) return null;
+        long now = System.currentTimeMillis();
+        if (now - ownV6At > 30000) { ownV6 = JoinCode.ownV6(); ownV6At = now; } // (a temporary address changes now and then)
+        JoinCode c = new JoinCode();
+        c.v6 = ownV6;
+        c.port = port;
+        byte[] m = u.streams.stun.mapped;
+        if (m != null) { c.v4 = new byte[] { m[0], m[1], m[2], m[3] }; c.v4port = (m[4] & 0xFF) << 8 | (m[5] & 0xFF); }
+        if (c.v6 == null && !u.streams.stun.done()) return null; // a moment: the IPv4 part is on its way
+        return c.empty() ? null : c.encode();
+    }
+    private volatile byte[] ownV6;
+    private volatile long ownV6At = -60000;
+
+    /**
+     * A joiner's code pasted in: send to that joiner for a few minutes, so this PC's router lets it in (see JoinCode).
+     * Returns null if all is well, otherwise what is wrong with it.
+     */
+    public String letIn(String text) {
+        JoinCode c = JoinCode.decode(text);
+        if (c == null) return JoinCode.looksLikeCode(text) ? "That code is mistyped or cut off. Ask for it again." : "That isn't a join code.";
+        if (!c.joiner) return "That is a host's code (yours, maybe). Paste the code your friend's game shows.";
+        Udp.Host u = udpHost;
+        if (u == null) return "UDP is off or not open on this PC, so codes can't be used.";
+        u.streams.punch(c.places(), 180000);
+        return null;
+    }
+
+    /** True while this host is sending to some joiner's code (waiting for them to come in). */
+    public boolean lettingIn() { Udp.Host u = udpHost; return u != null && u.streams.punching(); }
+
     private Udp.Host udpHost;
     private boolean udpTried;
     /** Why UDP is not in use, for the log; empty if it is. */

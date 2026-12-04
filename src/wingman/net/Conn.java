@@ -65,6 +65,9 @@ public final class Conn {
     /** True if this connection runs on UDP alone. */
     public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
 
+    /** The connection by UDP alone this runs on, or null. */
+    ReliableUdp.Stream udpStream() { return io instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) io : null; }
+
     Conn(RawIO rawIo) { this(rawIo, MAX_FRAME, 0); }
 
     /**

@@ -80,9 +80,9 @@ final class JoinForm {
         StringBuilder dots = new StringBuilder();
         for (int i = 0; i < password.length(); i++) dots.append('*');
         d.field("Password", (password.length() == 0 && field != 2 ? "only if the host set one" : dots.toString()) + (field == 2 ? cursor : ""), field == 2, true);
-        if (busy) d.callout("Connecting to " + address + " ...", Panel.GOOD);
+        if (busy) d.callout(wingman.net.JoinCode.looksLikeCode(address.toString()) ? "Connecting by the host's join code ..." : "Connecting to " + address + " ...", Panel.GOOD);
         else if (!status.isEmpty()) d.callout(status, statusColor);
-        else d.line("The address your host reads out (for Radmin it starts with 26). Add :port only if the host changed it.", Panel.DIM);
+        else d.line("The address your host reads out (for Radmin it starts with 26), or the host's join code (WM-...). Ctrl+V pastes. Add :port only if the host changed it.", Panel.DIM);
     }
 
     /**
@@ -125,7 +125,8 @@ final class JoinForm {
     }
 
     private static boolean allowed(char c, int field) {
-        if (field == 0) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == ':' || c == '-';
+        if (field == 0) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == ':' || c == '-'
+                || c == '[' || c == ']' || c == '%'; // (an IPv6 address: [2001:db8::1]:24816)
         return c >= ' ' && c < 127;
     }
 }

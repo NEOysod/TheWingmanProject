@@ -77,6 +77,7 @@ public final class Udp {
                     d.setLength(buf.length);
                     socket.receive(d);
                     int len = d.getLength();
+                    if (JoinCode.isStunAnswer(buf, len)) { streams.stun.answer(buf, len); continue; }
                     if (len < HEAD) continue;
                     if (ReliableUdp.ours(buf, len)) { NetStats.wireIn(len); streams.received(buf, len, d.getSocketAddress()); continue; }
                     HostSession.Player p = byToken.get(getLong(buf, 0));
@@ -177,15 +178,63 @@ public final class Udp {
         private volatile long lastSentAt;
         public volatile long updatesIn, piecesIn, incomplete;
 
+        /** On a connection by UDP alone: the side road shares its socket (see ReliableUdp.SideRoad), null otherwise. */
+        private final ReliableUdp.Stream shared;
+
         Client(String address, int port, long token, Conn conn) throws IOException {
             this.host = new InetSocketAddress(address, port);
             this.token = token;
             this.conn = conn;
+            this.shared = null;
             socket = new DatagramSocket();
             socket.setSoTimeout(250);
             Thread t = new Thread(new Runnable() { public void run() { run0(); } }, "Wingman-udp");
             t.setDaemon(true);
             t.start();
+        }
+
+        /**
+         * The side road on the socket of a connection by UDP alone: its datagrams go out to wherever the connection
+         * reached the host, and come in through the connection's reader. One socket means one way through each
+         * router: a tunnel's, or the holes a join code opened (a second socket would find them shut).
+         */
+        Client(ReliableUdp.Stream st, long token, Conn conn) {
+            this.host = st.peer();
+            this.token = token;
+            this.conn = conn;
+            this.shared = st;
+            this.socket = null;
+            st.side = new ReliableUdp.SideRoad() {
+                public void datagram(byte[] b, int len) { if (!closed) handle(b, len); }
+                public void tick() { if (!closed && !Client.this.conn.isClosed()) hello(); }
+            };
+        }
+
+        private int hellos;
+        private long lastHello;
+
+        /** Say hello until answered: four times a second for the first ten seconds, then every five seconds for as long as the connection lasts (a firewall may be opened meanwhile). */
+        private void hello() {
+            long now = System.currentTimeMillis();
+            if (up || now - lastHello < (hellos < 40 ? 250 : 5000)) return;
+            lastHello = now;
+            hellos++;
+            byte[] b = new byte[HEAD];
+            putLong(b, 0, token);
+            b[8] = HELLO;
+            out(b);
+        }
+
+        private void out(byte[] b) {
+            try {
+                if (shared != null) shared.sendRaw(b);
+                else socket.send(new DatagramPacket(b, b.length, host));
+                NetStats.wireOut(b.length);
+            } catch (IOException e) {
+                // lost like any other datagram
+            } catch (RuntimeException e) {
+                // an address this PC can't send to
+            }
         }
 
         /** Updates being put together from their pieces: tick -> the pieces so far. Only the newest few are kept. */
@@ -194,60 +243,12 @@ public final class Udp {
         private void run0() {
             byte[] buf = new byte[2048];
             DatagramPacket d = new DatagramPacket(buf, buf.length);
-            int hellos = 0;
-            long lastHello = 0;
             while (!closed && !conn.isClosed()) {
                 try {
-                    long now = System.currentTimeMillis();
-                    // Say hello until answered: four times a second for the first ten seconds, then every five
-                    // seconds for as long as the connection lasts (a firewall may be opened meanwhile).
-                    if (!up && now - lastHello >= (hellos < 40 ? 250 : 5000)) {
-                        lastHello = now;
-                        hellos++;
-                        byte[] b = new byte[HEAD];
-                        putLong(b, 0, token);
-                        b[8] = HELLO;
-                        socket.send(new DatagramPacket(b, b.length, host));
-                        NetStats.wireOut(b.length);
-                    }
+                    hello();
                     d.setLength(buf.length);
                     try { socket.receive(d); } catch (SocketTimeoutException e) { continue; }
-                    int len = d.getLength();
-                    if (len < HEAD || getLong(buf, 0) != token) continue;
-                    NetStats.wireIn(len);
-                    int kind = buf[8];
-                    if (kind == PONG) {
-                        if (!up) { up = true; conn.send(Msg.UDP_READY, Msg.EMPTY); }
-                    } else if (kind == UPDATE && len >= HEAD + 6) {
-                        piecesIn++;
-                        int tick = getInt(buf, HEAD), i = buf[HEAD + 4] & 0xFF, pieces = buf[HEAD + 5] & 0xFF;
-                        if (pieces == 0 || i >= pieces) continue;
-                        byte[] piece = new byte[len - HEAD - 6];
-                        System.arraycopy(buf, HEAD + 6, piece, 0, piece.length);
-                        if (pieces == 1) { deliver(piece); continue; }
-                        byte[][] got = partial.get(tick);
-                        if (got == null || got.length != pieces) {
-                            if (partial.size() >= 8) { // forget the oldest: its missing piece is not coming
-                                Iterator<Integer> it = partial.keySet().iterator();
-                                int oldest = it.next();
-                                while (it.hasNext()) { int t = it.next(); if (t < oldest) oldest = t; }
-                                partial.remove(oldest);
-                                incomplete++;
-                            }
-                            got = new byte[pieces][];
-                            partial.put(tick, got);
-                        }
-                        got[i] = piece;
-                        int total = 0;
-                        boolean all = true;
-                        for (byte[] g : got) { if (g == null) { all = false; break; } total += g.length; }
-                        if (!all) continue;
-                        partial.remove(tick);
-                        byte[] whole = new byte[total];
-                        int at = 0;
-                        for (byte[] g : got) { System.arraycopy(g, 0, whole, at, g.length); at += g.length; }
-                        deliver(whole);
-                    }
+                    handle(buf, d.getLength());
                 } catch (IOException e) {
                     if (closed) return;
                 } catch (RuntimeException e) {
@@ -255,6 +256,43 @@ public final class Udp {
                 }
             }
             close();
+        }
+
+        /** One datagram from the host. */
+        private void handle(byte[] buf, int len) {
+            if (len < HEAD || getLong(buf, 0) != token) return;
+            NetStats.wireIn(len);
+            int kind = buf[8];
+            if (kind == PONG) {
+                if (!up) { up = true; conn.send(Msg.UDP_READY, Msg.EMPTY); }
+            } else if (kind == UPDATE && len >= HEAD + 6) {
+                piecesIn++;
+                int tick = getInt(buf, HEAD), i = buf[HEAD + 4] & 0xFF, pieces = buf[HEAD + 5] & 0xFF;
+                if (pieces == 0 || i >= pieces) return;
+                byte[] piece = new byte[len - HEAD - 6];
+                System.arraycopy(buf, HEAD + 6, piece, 0, piece.length);
+                if (pieces == 1) { deliver(piece); return; }
+                byte[][] got = partial.get(tick);
+                if (got == null || got.length != pieces) {
+                    if (partial.size() >= 8) { // forget the oldest: its missing piece is not coming
+                        Iterator<Integer> it = partial.keySet().iterator();
+                        int oldest = it.next();
+                        while (it.hasNext()) { int t = it.next(); if (t < oldest) oldest = t; }
+                        partial.remove(oldest);
+                        incomplete++;
+                    }
+                    got = new byte[pieces][];
+                    partial.put(tick, got);
+                }
+                got[i] = piece;
+                int total = 0;
+                for (byte[] g : got) { if (g == null) return; total += g.length; }
+                partial.remove(tick);
+                byte[] whole = new byte[total];
+                int at = 0;
+                for (byte[] g : got) { System.arraycopy(g, 0, whole, at, g.length); at += g.length; }
+                deliver(whole);
+            }
         }
 
         private void deliver(byte[] update) {
@@ -281,14 +319,11 @@ public final class Udp {
                 putInt(b, HEAD, epoch);
                 putInt(b, HEAD + 4, tick);
                 if (more != null) System.arraycopy(more, 0, b, HEAD + 8, more.length);
-                socket.send(new DatagramPacket(b, b.length, host));
+                out(b);
                 lastSentAt = System.currentTimeMillis();
-                NetStats.wireOut(b.length);
                 if (kind == INPUT || kind == INPUTS) NetStats.sent(Msg.INPUT, b.length);
-            } catch (IOException e) {
-                // lost like any other datagram
             } catch (RuntimeException e) {
-                // likewise
+                // lost like any other datagram
             }
         }
 
@@ -304,7 +339,11 @@ public final class Udp {
             send(ACK, ackEpoch, ackTick, null);
         }
 
-        void close() { closed = true; try { socket.close(); } catch (RuntimeException ignored) {} }
+        void close() {
+            closed = true;
+            if (shared != null) { shared.side = null; return; } // the socket is the connection's
+            try { socket.close(); } catch (RuntimeException ignored) {}
+        }
     }
 
     private static volatile int state; // 0 not tried, 1 available, 2 refused by the game
