@@ -35,6 +35,12 @@ public final class Udp {
     private Udp() {}
 
     static final int HELLO = 1, ACK = 2, INPUT = 3, INPUTS = 4, PONG = 1, UPDATE = 2;
+    /**
+     * An update compressed (raw deflate, each on its own), to a joiner that said it reads them (UDP_READY carries a
+     * 1). Updates by TCP were always compressed with the connection; by UDP they went as they were, about a seventh
+     * bigger in a big battle.
+     */
+    static final int UPDATE_Z = 3;
     /** The most data in one datagram. Kept well under what any ordinary link (or a VPN on top of one) passes whole. */
     static final int PIECE = 1100;
     private static final int HEAD = 9;
@@ -138,18 +144,45 @@ public final class Udp {
             }
         }
 
+        private final java.util.zip.Deflater zip = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED, true);
+        private byte[] zipOut = new byte[65536];
+        public volatile long zipIn, zipOutBytes;
+
+        /** The update compressed, or null if that doesn't make it smaller. */
+        private synchronized byte[] zipped(byte[] data) {
+            try {
+                zip.reset();
+                zip.setInput(data);
+                zip.finish();
+                if (zipOut.length < data.length + 64) zipOut = new byte[data.length + 64];
+                int n = 0;
+                while (!zip.finished() && n < zipOut.length) n += zip.deflate(zipOut, n, zipOut.length - n);
+                if (!zip.finished() || n >= data.length) return null;
+                zipIn += data.length;
+                zipOutBytes += n;
+                return java.util.Arrays.copyOf(zipOut, n);
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+
         /** Send one update to one player, in as many pieces as it needs. Never blocks. */
         void update(HostSession.Player p, int tick, byte[] data) {
             Object where = p.udpAddress;
             if (!(where instanceof SocketAddress) || closed) return;
             SocketAddress to = (SocketAddress) where;
+            int kind = UPDATE;
+            if (p.udpZip) {
+                byte[] z = zipped(data);
+                if (z != null) { data = z; kind = UPDATE_Z; }
+            }
             int pieces = Math.max(1, (data.length + PIECE - 1) / PIECE);
             if (pieces > 255) return; // (a quarter of a megabyte: never)
             for (int i = 0; i < pieces; i++) {
                 int from = i * PIECE, n = Math.min(PIECE, data.length - from);
                 byte[] b = new byte[HEAD + 6 + n];
                 putLong(b, 0, p.token);
-                b[8] = UPDATE;
+                b[8] = (byte) kind;
                 putInt(b, HEAD, tick);
                 b[HEAD + 4] = (byte) i;
                 b[HEAD + 5] = (byte) pieces;
@@ -227,9 +260,8 @@ public final class Udp {
 
         private void out(byte[] b) {
             try {
-                if (shared != null) shared.sendRaw(b);
-                else socket.send(new DatagramPacket(b, b.length, host));
-                NetStats.wireOut(b.length);
+                if (shared != null) shared.sendRaw(b); // (counted where the connection's socket sends it)
+                else { socket.send(new DatagramPacket(b, b.length, host)); NetStats.wireOut(b.length); }
             } catch (IOException e) {
                 // lost like any other datagram
             } catch (RuntimeException e) {
@@ -261,17 +293,18 @@ public final class Udp {
         /** One datagram from the host. */
         private void handle(byte[] buf, int len) {
             if (len < HEAD || getLong(buf, 0) != token) return;
-            NetStats.wireIn(len);
+            if (shared == null) NetStats.wireIn(len); // (on a shared socket its reader counted it already)
             int kind = buf[8];
             if (kind == PONG) {
-                if (!up) { up = true; conn.send(Msg.UDP_READY, Msg.EMPTY); }
-            } else if (kind == UPDATE && len >= HEAD + 6) {
+                if (!up) { up = true; conn.send(Msg.UDP_READY, new byte[] { 1 }); } // (1: compressed updates are read here)
+            } else if ((kind == UPDATE || kind == UPDATE_Z) && len >= HEAD + 6) {
+                boolean z = kind == UPDATE_Z;
                 piecesIn++;
                 int tick = getInt(buf, HEAD), i = buf[HEAD + 4] & 0xFF, pieces = buf[HEAD + 5] & 0xFF;
                 if (pieces == 0 || i >= pieces) return;
                 byte[] piece = new byte[len - HEAD - 6];
                 System.arraycopy(buf, HEAD + 6, piece, 0, piece.length);
-                if (pieces == 1) { deliver(piece); return; }
+                if (pieces == 1) { deliver(z ? unzip(piece) : piece); return; }
                 byte[][] got = partial.get(tick);
                 if (got == null || got.length != pieces) {
                     if (partial.size() >= 8) { // forget the oldest: its missing piece is not coming
@@ -291,11 +324,36 @@ public final class Udp {
                 byte[] whole = new byte[total];
                 int at = 0;
                 for (byte[] g : got) { System.arraycopy(g, 0, whole, at, g.length); at += g.length; }
-                deliver(whole);
+                deliver(z ? unzip(whole) : whole);
+            }
+        }
+
+        private final java.util.zip.Inflater unzip = new java.util.zip.Inflater(true);
+
+        /** A compressed update as it was, or null if it doesn't read (then it is as good as lost). */
+        private byte[] unzip(byte[] z) {
+            try {
+                unzip.reset();
+                unzip.setInput(z);
+                byte[] out = new byte[Math.max(4096, z.length * 6)];
+                int n = 0;
+                while (!unzip.finished()) {
+                    if (n == out.length) {
+                        if (out.length >= 4 * 1024 * 1024) return null; // (no update is this big: not one of ours)
+                        out = java.util.Arrays.copyOf(out, out.length * 2);
+                    }
+                    int got = unzip.inflate(out, n, out.length - n);
+                    if (got == 0 && (unzip.needsInput() || unzip.needsDictionary())) break;
+                    n += got;
+                }
+                return unzip.finished() ? java.util.Arrays.copyOf(out, n) : null;
+            } catch (Exception e) {
+                return null;
             }
         }
 
         private void deliver(byte[] update) {
+            if (update == null) { incomplete++; return; }
             if (waiting > 300) { updates.poll(); waiting--; } // nobody is reading (the game is loading): keep the newest
             updates.add(update);
             waiting++;

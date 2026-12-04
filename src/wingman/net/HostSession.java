@@ -103,6 +103,8 @@ public final class HostSession {
         public final LinkWatch watch = new LinkWatch();
         /** The player has seen our answer come back by UDP. */
         boolean udpReady;
+        /** Its game reads compressed updates by UDP (said in its UDP_READY). */
+        volatile boolean udpZip;
         /** Updates go to this player by UDP right now, and it sends its controls the same way. */
         public boolean udp;
         long udpOffAt, lastUpdateAt;
@@ -476,10 +478,17 @@ public final class HostSession {
     /** How updates are reaching each player, for the log. */
     public String describeUpdates() {
         StringBuilder sb = new StringBuilder();
+        Udp.Host u = udpHost;
+        String zipNote = "";
+        if (u != null && u.zipIn > 0) {
+            zipNote = " (UDP updates compressed to " + Math.round(100.0 * u.zipOutBytes / u.zipIn) + "% of their size)";
+            u.zipIn = 0; u.zipOutBytes = 0;
+        }
         for (Player p : players) {
             sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": ").append(p.udp ? "UDP" : p.udpReady ? "TCP (UDP works but is resting)" : "TCP")
               .append(", ").append(p.updatesByUdp).append(" by UDP, ").append(p.updatesByTcp).append(" by TCP, ").append(p.keysSent)
               .append(" in full, fell back ").append(p.udpFallbacks).append(" times");
+            if (p.udp && !p.udpZip) sb.append(" (uncompressed: its Wingman is older)");
             if (p.watch.chokes > 0) {
                 sb.append("; link filled up (round trip up to ").append(p.watch.worstMs).append(" ms, usually ").append(p.watch.usualMs)
                   .append(" ms): updates limited ").append(p.watch.chokes).append(" times").append(p.watch.bloated ? ", still filling" : "");
@@ -499,7 +508,8 @@ public final class HostSession {
             p.updatesByUdp = 0; p.updatesByTcp = 0; p.keysSent = 0;
         }
         if (!udpProblem.isEmpty()) sb.append(" [").append(udpProblem).append("]");
-        return sb.toString();
+        String described = sb.toString();
+        return described == null ? null : described + zipNote;
     }
 
     /** Handle handshakes, inputs and disconnects. Returns lines worth showing to the host. */
@@ -637,7 +647,7 @@ public final class HostSession {
             while ((p = pl.conn.poll()) != null) {
                 try {
                     if (p.type == Msg.INPUT) pl.input.decodeIfNewer(p.data);
-                    else if (p.type == Msg.UDP_READY) pl.udpReady = true;
+                    else if (p.type == Msg.UDP_READY) { pl.udpReady = true; pl.udpZip = p.data != null && p.data.length > 0 && (p.data[0] & 1) != 0; }
                     else if (p.type == Msg.SYNC_REQ) pl.needsSync = true;
                     else if (p.type == Msg.NEED_KEY) pl.needKey = true;
                     else if (p.type == Msg.READY) {
