@@ -36,6 +36,14 @@ public final class Udp {
 
     static final int HELLO = 1, ACK = 2, INPUT = 3, INPUTS = 4, PONG = 1, UPDATE = 2;
     /**
+     * Joiner to host, four times a second while updates come (protocol 68): how much later than at their promptest
+     * this connection the update pieces now arrive (ms: a queue filling on the way), and how many bytes of them
+     * arrived a second. The host's Pacer sizes this player's updates from it.
+     */
+    static final int REPORT = 5;
+    /** Bytes after HEAD in an update piece: tick (4), piece, pieces, and when the host sent it (4: its clock, ms). */
+    static final int PIECE_HEAD = 10;
+    /**
      * An update compressed (raw deflate, each on its own), to a joiner that said it reads them (UDP_READY carries a
      * 1). Updates by TCP were always compressed with the connection; by UDP they went as they were, about a seventh
      * bigger in a big battle.
@@ -44,6 +52,45 @@ public final class Udp {
     /** The most data in one datagram. Kept well under what any ordinary link (or a VPN on top of one) passes whole. */
     static final int PIECE = 1100;
     private static final int HEAD = 9;
+
+    /**
+     * The joiner's view of the road from the host, from when each update piece was sent (the host's clock) and when
+     * it arrived (this one's). The two clocks are not set alike, so the difference means nothing by itself; but its
+     * least over the connection is the road's own delay, and how far the latest pieces stand over it is how long
+     * they waited in some queue on the way: the host's upload, a router, a VPN. Unlike the jitter buffer's measure
+     * (game clocks), a host whose battle runs slow doesn't show here: its pieces are stamped when they go.
+     */
+    public static final class Road {
+        static final long WINDOW_MS = 250;
+        private long floor = Long.MAX_VALUE, floorAt, windowStart;
+        private long windowLeast = Long.MAX_VALUE;
+        private int windowBytes;
+        /** The latest window's queue (ms) and arrival rate (bytes a second), for the log. */
+        public volatile int queuedMs, bytesPerSecond, worstQueuedMs;
+
+        /** A piece of len bytes arrived at now (this clock), sent at sentAt (the host's, ms, wrapped to an int). */
+        public void arrived(long now, int sentAt, int len) {
+            long d = (int) now - sentAt; // (wraps alike on both: the difference holds)
+            if (floor != Long.MAX_VALUE && now - floorAt >= 5000) { floor += (now - floorAt) / 5000; floorAt = now; } // (the clocks drift apart a little: let the least come up, 1 ms in 5 s)
+            if (d < floor) { floor = d; floorAt = now; }
+            if (d < windowLeast) windowLeast = d;
+            windowBytes += len;
+            if (windowStart == 0) windowStart = now;
+        }
+
+        public boolean due(long now) { return windowStart != 0 && now - windowStart >= WINDOW_MS; }
+
+        /** The window's queue (ms: its promptest piece over the road's own delay) and rate; starts the next. */
+        public int[] take(long now) {
+            long span = Math.max(1, now - windowStart);
+            int q = windowLeast == Long.MAX_VALUE || floor == Long.MAX_VALUE ? 0 : (int) Math.max(0, Math.min(60000, windowLeast - floor));
+            int rate = (int) Math.min(Integer.MAX_VALUE, windowBytes * 1000L / span);
+            queuedMs = q; bytesPerSecond = rate;
+            if (q > worstQueuedMs) worstQueuedMs = q;
+            windowStart = now; windowLeast = Long.MAX_VALUE; windowBytes = 0;
+            return new int[] { q, rate };
+        }
+    }
 
     private static void putLong(byte[] b, int at, long v) { for (int i = 0; i < 8; i++) b[at + i] = (byte) (v >>> (56 - 8 * i)); }
     private static long getLong(byte[] b, int at) { long v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | (b[at + i] & 0xFF); return v; }
@@ -112,6 +159,8 @@ public final class Udp {
                         putLong(pong, 0, p.token);
                         pong[8] = PONG;
                         queueFirst(new DatagramPacket(pong, pong.length, d.getSocketAddress()));
+                    } else if (kind == REPORT && len >= HEAD + 8) {
+                        p.pacer.reported(getInt(buf, HEAD), getInt(buf, HEAD + 4));
                     } else if ((kind == ACK || kind == INPUT || kind == INPUTS) && len >= HEAD + 8) {
                         p.ack(getInt(buf, HEAD), getInt(buf, HEAD + 4));
                         if (kind == INPUT && len > HEAD + 8 && len < HEAD + 8 + 256) {
@@ -207,24 +256,28 @@ public final class Udp {
             if (!(where instanceof SocketAddress) || closed) return;
             SocketAddress to = (SocketAddress) where;
             int kind = UPDATE;
+            long now = System.currentTimeMillis();
+            int raw = data.length;
             if (p.udpZip) {
                 byte[] z = zipped(data);
                 if (z != null) { data = z; kind = UPDATE_Z; }
             }
+            p.pacer.sent(raw, data.length);
             int pieces = Math.max(1, (data.length + PIECE - 1) / PIECE);
             if (pieces > 255) return; // (a quarter of a megabyte: never)
             for (int i = 0; i < pieces; i++) {
                 int from = i * PIECE, n = Math.min(PIECE, data.length - from);
-                byte[] b = new byte[HEAD + 6 + n];
+                byte[] b = new byte[HEAD + PIECE_HEAD + n];
                 putLong(b, 0, p.token);
                 b[8] = (byte) kind;
                 putInt(b, HEAD, tick);
                 b[HEAD + 4] = (byte) i;
                 b[HEAD + 5] = (byte) pieces;
-                System.arraycopy(data, from, b, HEAD + 6, n);
+                putInt(b, HEAD + 6, (int) now);
+                System.arraycopy(data, from, b, HEAD + PIECE_HEAD, n);
                 queue(new DatagramPacket(b, b.length, to));
             }
-            NetStats.sent(Msg.SNAPSHOT_D, data.length + pieces * (HEAD + 6));
+            NetStats.sent(Msg.SNAPSHOT_D, data.length + pieces * (HEAD + PIECE_HEAD));
         }
 
         void close() { closed = true; streams.close(); try { socket.close(); } catch (RuntimeException ignored) {} }
@@ -304,6 +357,17 @@ public final class Udp {
             }
         }
 
+        /** How the road from the host is doing: what is queued on it, what arrives (see Road). */
+        public final Road road = new Road();
+
+        /** Tells the host how the road is doing, four times a second while updates come. */
+        private void report() {
+            long now = System.currentTimeMillis();
+            if (!road.due(now)) return;
+            int[] r = road.take(now);
+            send(REPORT, r[0], r[1], null);
+        }
+
         /** Updates being put together from their pieces: tick -> the pieces so far. Only the newest few are kept. */
         private final Map<Integer, byte[][]> partial = new HashMap<Integer, byte[][]>();
 
@@ -332,13 +396,15 @@ public final class Udp {
             int kind = buf[8];
             if (kind == PONG) {
                 if (!up) { up = true; conn.send(Msg.UDP_READY, new byte[] { 1 }); } // (1: compressed updates are read here)
-            } else if ((kind == UPDATE || kind == UPDATE_Z) && len >= HEAD + 6) {
+            } else if ((kind == UPDATE || kind == UPDATE_Z) && len >= HEAD + PIECE_HEAD) {
                 boolean z = kind == UPDATE_Z;
                 piecesIn++;
                 int tick = getInt(buf, HEAD), i = buf[HEAD + 4] & 0xFF, pieces = buf[HEAD + 5] & 0xFF;
                 if (pieces == 0 || i >= pieces) return;
-                byte[] piece = new byte[len - HEAD - 6];
-                System.arraycopy(buf, HEAD + 6, piece, 0, piece.length);
+                road.arrived(System.currentTimeMillis(), getInt(buf, HEAD + 6), len);
+                report();
+                byte[] piece = new byte[len - HEAD - PIECE_HEAD];
+                System.arraycopy(buf, HEAD + PIECE_HEAD, piece, 0, piece.length);
                 if (pieces == 1) { deliver(z ? unzip(piece) : piece); return; }
                 byte[][] got = partial.get(tick);
                 if (got == null || got.length != pieces) {

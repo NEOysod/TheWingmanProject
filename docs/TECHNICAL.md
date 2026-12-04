@@ -181,8 +181,8 @@ mods; see `docs/MOD_API.md`), `INPUT_MODE` (steady controls on or off), and read
 
 ### 4.6 Messages
 
-Protocol version 68 (`Msg.PROTOCOL_VERSION`; 68 since the campaign radar, `RADAR` and `RADAR_WATCH`; 67 when
-angles went back to 256ths of a turn on the wire; 66 since `PACE`; 65 since ships carry the host's ship id and the channels 77-81 below came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
+Protocol version 69 (`Msg.PROTOCOL_VERSION`; 69 since the campaign radar, `RADAR` and `RADAR_WATCH`, and paced UDP
+updates, send stamps and queue reports, came together: each was 68 on its own branch; 67 when angles went back to 256ths of a turn on the wire; 66 since `PACE`; 65 since ships carry the host's ship id and the channels 77-81 below came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
 big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per character. Every read checks bounds
 (`IOException("message cut short")`).
 

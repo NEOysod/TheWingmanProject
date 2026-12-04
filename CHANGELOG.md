@@ -2,7 +2,7 @@
 
 ## Next (on the test branch)
 
-Protocol 68: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
+Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds, and either branch's protocol 68, can't play with it).
 
 - **Friend refit: filters and sort, as the Refit Filters mod has them.** With a weapon slot or a fighter bay picked,
   a FILTERS & SORT block sits over the cards (click its head to fold it; it starts folded on a short screen):
@@ -51,6 +51,12 @@ Protocol 68: everyone needs this build (0.9.4-beta and earlier test builds can't
 - **What hull mods and skills really do.** Hovering a hull mod (fitted, in the add list, or on the lobby's ship card) or an officer's skill (on the ship card, or a level-up card) now shows, under its description, what it changes on that ship: each number before and after, green for better and red for worse, worked out by the game on a copy of the ship with its officer. Hull mods also show their S-mod effect as the game words it, and what building them in would add; skills show their effects per level and what elite adds. What only acts in battle, and the host's fleet-wide skills, can't be seen this way; the pop-up says so.
 - **Hull mod icons on the ship card.** The lobby's ship card shows the ship's hull mods as icons (S-mods framed in gold, d-mods in red) instead of a list of names.
 - **Updates by UDP are compressed too** (each on its own; by TCP they always were, with the connection). In a big battle about 13% smaller on the benchmark, more where many states repeat. Only to joiners whose Wingman reads them (they say so when UDP opens); the host's traffic line notes how much smaller they came out.
+- **Big battles no longer make the ping climb on a narrow road: each joiner's updates are paced to what the road to them carries.** Built for 500 ships and fighters with 1,000 missiles.
+  - The joiner measures how long update pieces wait in a queue on the way (each piece now carries when the host sent it; the least delay seen is the road's own, anything over it is queue) and tells the host four times a second, with how many KB/s arrive. A busy host PC doesn't show in this, unlike the old automatic limit's round trips.
+  - While nothing queues, nothing changes: every update goes whole, however big. Once pieces queue over 150 ms, that joiner's updates are held under what was seen to arrive (further under the longer the queue, so it drains in seconds), then steered to 90% of it, feeling upward a little at a time, and let go once well over what the battle needs.
+  - What goes when not everything fits is the existing priority order: the joiner's own ship always; then what is nearest them, firing, or furthest from where their copy has it; the rest wait their turn (20 updates at most).
+  - Fixed in it: cut-down updates came out a fraction of the limit (it guessed an entity's cost from the full update's average, and those that go first cost more), and updates in full made again while one was on its way were each counted against the limit, leaving the player owing minutes.
+  - Test (PingStress, 500 ships, 1,000 missiles, about 4x what the road carries): the round trip settles within about 7 s and stays 300-420 ms on a 240 ms road, 30 updates a second; before, it climbed to 2.7 s and on. On a road wide enough, nothing is paced and the round trip is the road's own.
 - **PASTE ADDRESS and CLEAR ADDRESS buttons on the join screen** (F8, F7). Paste puts what is on the clipboard in place of the address; clear empties it. Delete still clears whichever box is being typed in (now shown in the key hints).
 - **Short join codes work.** A code with IPv4 only on the usual port is 12 letters (`WM` and 10), but anything under 14 was taken for a host name, so such a code failed to connect. Codes from 10 letters are now read as codes.
 - **Position updates trimmed back toward 0.9.4-beta's size.**

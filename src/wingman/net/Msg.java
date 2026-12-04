@@ -6,7 +6,9 @@ import java.io.IOException;
 public final class Msg {
     private Msg() {}
 
-    public static final int PROTOCOL_VERSION = 68; // 68: the campaign radar (RADAR, RADAR_WATCH); 67: angles back to 256ths on the wire
+    // 69: the campaign radar (RADAR, RADAR_WATCH) and paced UDP updates (send stamps, queue reports) together; each was
+    // 68 on its own branch. 67: angles back to 256ths on the wire.
+    public static final int PROTOCOL_VERSION = 69;
 
     // client -> host
     public static final byte HELLO = 1;     // int protocol, UTF name, ModList

@@ -57,6 +57,9 @@ public final class Budget {
     /** True if this player's updates may be cut down (and so are packed for them alone). */
     public boolean limited() { return limit() > 0; }
 
+    /** What the battle's updates need for this player (bytes a second, as encoded), or 0 if not known yet. */
+    public float need() { return Float.isNaN(needEma) ? 0f : needEma; }
+
     /** An update of this many bytes was ready for this player (before any cutting): what the battle needs. */
     public void offered(int bytes) {
         long now = System.nanoTime();
@@ -98,6 +101,7 @@ public final class Budget {
 
     /** As clean(), at the given time (for tests). */
     public void clean(long now) {
+        if (!AUTO) return; // (the Pacer sets autoLimit now, from the joiner's reports)
         if (autoLimit <= 0) { restoreTo = -1; recovering = false; return; }
         if (holding) { cleanSince = now; return; }
         if (recovering) {
@@ -120,6 +124,9 @@ public final class Budget {
     static final int FORCE_AFTER = 20;
 
     private float tokens = Float.NaN;
+    /** Bytes one entity took in the cut-down updates lately (-1: none yet). Until 0.9.4 the average of the full
+     *  update was used, and the updates came out a fraction of the limit (most entities cost next to nothing). */
+    private float perEntity = -1f;
     private long lastNanos;
     // per entity: priority, updates left out in a row
     private final Map<Integer, float[]> ships = new HashMap<Integer, float[]>(), missiles = new HashMap<Integer, float[]>();
@@ -174,14 +181,19 @@ public final class Budget {
             entry(missiles, m.id)[0] += weight(off, m.x, m.y, 1f, false);
         }
         if (enc.lastKey || full.length <= tokens) {
-            tokens -= full.length;
+            // (owed for at most a second: an update in full may be made again each frame while the last one is on
+            // its way and not sent at all (HostSession, connected by UDP alone); counting each one left the player
+            // owing minutes, every update after cut to one entity)
+            tokens = Math.max(-limit, tokens - full.length);
             for (Snapshot.ShipState st : s.ships) { sent(ships, st.netId); left(ships, st.netId); }
             for (Snapshot.MissileState m : s.missiles) { sent(missiles, m.id); left(missiles, m.id); }
             tidy(s);
             return full;
         }
         int n = s.ships.size() + s.missiles.size();
-        float each = Math.max(4f, (full.length - 24f) / Math.max(1, n));
+        // what one entity costs in a cut-down update: as the last ones came out (those that go first are the ones
+        // furthest off, dearer than the average one), else the average in the full one
+        float each = Math.max(2f, perEntity > 0 ? perEntity : (full.length - 24f) / Math.max(1, n));
         int room = (int) Math.max(0f, (tokens - 24f) / each);
         List<Object> order = new ArrayList<Object>(n);
         order.addAll(s.ships);
@@ -201,6 +213,10 @@ public final class Budget {
         }
         byte[] smaller = enc.encode(cutDown, builtOn);
         tokens -= smaller.length;
+        if (taken > 0) {
+            float got = Math.max(2f, (smaller.length - 24f) / taken);
+            perEntity = perEntity > 0 ? perEntity * 0.7f + got * 0.3f : got;
+        }
         for (Snapshot.ShipState st : cutDown.ships) sent(ships, st.netId);
         for (Snapshot.MissileState m : cutDown.missiles) sent(missiles, m.id);
         for (Snapshot.ShipState st : s.ships) left(ships, st.netId);
