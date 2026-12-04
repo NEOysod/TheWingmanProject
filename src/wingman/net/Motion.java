@@ -142,10 +142,18 @@ public final class Motion {
      * slowly, so it hung back from such a pull and was dragged after it. Taken up as a change of speed instead,
      * once two comparisons in a row agree on it (one alone may be the two sides meeting the same collision a frame
      * apart), and never while a system that moves its ship runs on either side ('busy'): that's two sides speeding
-     * up a few milliseconds apart, not a knock. Plain arithmetic: test/MotionTest.
+     * up a few milliseconds apart, not a knock.
+     *
+     * On an uneven link the host takes up our controls late now and then (a packet held up, two arriving together):
+     * its ship then really does fly differently for that long, and its speed differs from ours by a few frames of
+     * thrust or more, then comes back. Taken up as a knock (as until 0.9.4 from the second comparison), our speed was
+     * set to the late one and, once the controls arrived, back again: the ship in our hands lurched to and fro on
+     * far-away links. So unless the knock is plain (seen in the host's own figures, or ours was knocked here), the
+     * difference must also last 'hold' seconds (from the link's unevenness): late controls don't.
+     * Plain arithmetic: test/MotionTest.
      */
     public static final class Knocks {
-        private float lastX, lastY;
+        private float lastX, lastY, since;
         private boolean pending;
         /** The change to make to our speed, after check() said so. */
         public float dx, dy;
@@ -154,6 +162,14 @@ public final class Motion {
 
         /** dv: the host's speed minus ours at the same moment. True if ours should change by (dx, dy) now. */
         public boolean check(float dvx, float dvy, float engineAcc, boolean busy) {
+            return check(dvx, dvy, engineAcc, busy, 0f, 0f);
+        }
+
+        /**
+         * As above at battle time 'now': the difference must also have lasted 'hold' seconds (0: two comparisons in
+         * a row are enough, for a knock that is plain).
+         */
+        public boolean check(float dvx, float dvy, float engineAcc, boolean busy, float now, float hold) {
             float gate = KNOCK_GATE + KNOCK_ACC * Math.max(0f, engineAcc);
             float d2 = dvx * dvx + dvy * dvy;
             if (busy || d2 <= gate * gate) { pending = false; return false; }
@@ -161,14 +177,20 @@ public final class Motion {
                 float l2 = lastX * lastX + lastY * lastY;
                 float dot = dvx * lastX + dvy * lastY;
                 if (dot > 0.5f * (float) Math.sqrt(d2 * l2)) {
+                    if (now - since < hold) { lastX = dvx; lastY = dvy; return false; } // the same way still: wait on
                     pending = false;
                     dx = dvx; dy = dvy;
                     taken++;
                     return true;
                 }
             }
-            pending = true; lastX = dvx; lastY = dvy;
+            pending = true; lastX = dvx; lastY = dvy; since = now;
             return false;
+        }
+
+        /** How long a difference must last before it is taken up, on a link whose updates come this late on average (s). */
+        public static float hold(float lateness) {
+            return Math.min(0.5f, 0.05f + 2.5f * Math.max(0f, lateness));
         }
 
         public void reset() { pending = false; }

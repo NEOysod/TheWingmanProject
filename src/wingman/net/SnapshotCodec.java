@@ -87,7 +87,7 @@ public final class SnapshotCodec {
         f[6] = Snapshot.packSpeed(s.angVel, Snapshot.TURN);
         f[7] = Math.round(Snapshot.clamp(s.flux, 0f, 1.0e7f));
         f[8] = Math.round(Snapshot.clamp(s.hardFlux, 0f, 1.0e7f));
-        f[9] = (s.flags & Snapshot.F_DEFENSE) != 0 ? Snapshot.packFacing(s.shieldFacing) : 0; // 65536ths of a turn (256ths until protocol 64)
+        f[9] = (s.flags & Snapshot.F_DEFENSE) != 0 ? Snapshot.packAngle(s.shieldFacing) & 0xFF : 0; // 256ths of a turn (65536ths in protocols 64-66: twice the bytes for nothing, see SHIP_BAND)
         f[10] = (int) s.firing;
         f[11] = (int) (s.firing >>> 32);
         f[12] = Math.round(Snapshot.clamp(s.hull, 0f, 1f) * 65535f);
@@ -107,7 +107,7 @@ public final class SnapshotCodec {
         s.angVel = f[6] / Snapshot.TURN;
         s.flux = Snapshot.clamp(f[7], 0f, 1.0e7f);
         s.hardFlux = Snapshot.clamp(f[8], 0f, s.flux);
-        s.shieldFacing = Snapshot.unpackFacing(f[9]);
+        s.shieldFacing = Snapshot.unpackAngle((byte) f[9]);
         s.firing = (f[10] & 0xFFFFFFFFL) | ((long) f[11] << 32);
         s.hull = Snapshot.clamp(f[12] / 65535f, 0f, 1f);
         s.cr = Snapshot.clamp(f[13] / 200f, 0f, 1f);
@@ -128,7 +128,7 @@ public final class SnapshotCodec {
         f[2] = pos(m.y);
         f[3] = Snapshot.packSpeed(m.vx, Snapshot.SPEED);
         f[4] = Snapshot.packSpeed(m.vy, Snapshot.SPEED);
-        f[5] = Snapshot.packFacing(m.facing); // 65536ths of a turn (256ths until protocol 64)
+        f[5] = Snapshot.packAngle(m.facing) & 0xFF; // 256ths of a turn (65536ths in protocols 64-66)
         f[6] = Snapshot.packSpeed(m.angVel, Snapshot.TURN);
         f[7] = Math.round(Snapshot.clamp(m.flightTime, 0f, 1300f) * 50f);
     }
@@ -139,7 +139,7 @@ public final class SnapshotCodec {
         m.y = f[2] / POS;
         m.vx = f[3] / Snapshot.SPEED;
         m.vy = f[4] / Snapshot.SPEED;
-        m.facing = Snapshot.unpackFacing(f[5]);
+        m.facing = Snapshot.unpackAngle((byte) f[5]);
         m.angVel = f[6] / Snapshot.TURN;
         m.flightTime = (f[7] & 0xFFFF) / 50f;
         if (f.length >= MISSILE_ALL) {
@@ -150,11 +150,19 @@ public final class SnapshotCodec {
     }
 
     /** Fields that go round in a circle: heading in 65536 steps (ships and missiles; missiles in 256 until protocol 64). */
-    private static final int SHIP_WRAP = 3, SHIP_WRAP_MASK = 0xFFFF, MISSILE_WRAP = 5, MISSILE_WRAP_MASK = 0xFFFF;
+    private static final int SHIP_WRAP = 3, SHIP_WRAP_MASK = 0xFFFF, MISSILE_WRAP = 5, MISSILE_WRAP_MASK = 0xFF;
     /** How far a value may sit from the truth before it is worth sending (in each field's own steps). Flux has its own rule. */
     // (shield and missile heading in 65536ths since protocol 64: 16 is 0.09°, as for a ship's heading)
-    private static final int[] SHIP_BAND = { 0, 8, 8, 16, 4, 4, 3, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0 };
-    private static final int[] MISSILE_BAND = { 0, 8, 8, 4, 4, 16, 3, 2 };
+    // Shield facing (ships' field 9) and missile heading (missiles' field 5) may sit 1.4° (256 of 65536 steps) from
+    // the guess, as in 0.9.4-beta (then one step of 256). Protocol 64 held them to 0.09°, so a shield that was up
+    // and turning, or a missile steering, sent its ship or missile in nearly every update.
+    // Protocol 67: back in 256ths, as in 0.9.4-beta: the 65536ths went out as two or three bytes where one did, and
+    // held 1.4° anyway. One step either way may sit unsent.
+    static final int[] SHIP_BAND = { 0, 8, 8, 16, 4, 4, 3, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
+    static final int[] MISSILE_BAND = { 0, 8, 8, 4, 4, 1, 3, 2 };
+
+    /** For the bandwidth benchmark (test/SyncBench): how far a shield and a missile's heading may sit from the guess. */
+    public static void headingBands(int shield, int missile) { SHIP_BAND[9] = shield; MISSILE_BAND[5] = missile; }
 
     /** The shortest way round from one heading to another, for a field that wraps. */
     private static int around(int diff, int wrapMask) {
@@ -183,7 +191,7 @@ public final class SnapshotCodec {
         int ax = base[MISSILE_FIELDS], ay = base[MISSILE_FIELDS + 1], aw = base[MISSILE_FIELDS + 2];
         g[1] = base[1] + Math.round((base[3] + 0.5f * ax * da) * 2f * dt);
         g[2] = base[2] + Math.round((base[4] + 0.5f * ay * da) * 2f * dt);
-        g[5] = (base[5] + Math.round((base[6] + 0.5f * aw * da) * dt * 18.204445f)) & 0xFFFF; // tenths of a degree a second into 65536ths of a turn
+        g[5] = (base[5] + Math.round((base[6] + 0.5f * aw * da) * dt * 0.07111111f)) & 0xFF; // tenths of a degree a second into 256ths of a turn
         g[3] = base[3] + Math.round(ax * da);
         g[4] = base[4] + Math.round(ay * da);
         g[6] = base[6] + Math.round(aw * da);
@@ -328,8 +336,9 @@ public final class SnapshotCodec {
         out.writeByte(1);
         out.writeByte(count);
         out.writeVarLong(moved);
-        for (int i = 0; i < head; i++) if ((moved & (1L << i)) != 0) out.writeShort(cur[i]);
-        for (int i = 64; i < count; i++) out.writeShort(cur[i]);
+        // Each in one byte: 256ths of a turn (1.4°, the host's step; protocols 64-66 sent two bytes for 65536ths).
+        for (int i = 0; i < head; i++) if ((moved & (1L << i)) != 0) out.writeByte(turretByte(cur[i]));
+        for (int i = 64; i < count; i++) out.writeByte(turretByte(cur[i]));
     }
 
     /** As readBytes, for a list of two-byte values. */
@@ -342,16 +351,22 @@ public final class SnapshotCodec {
         if (was != null && was.length == count) System.arraycopy(was, 0, now, 0, count);
         int head = Math.min(count, 64);
         long moved = in.readVarLong();
-        for (int i = 0; i < head; i++) if ((moved & (1L << i)) != 0) now[i] = in.readShort();
-        for (int i = 64; i < count; i++) now[i] = in.readShort();
+        for (int i = 0; i < head; i++) if ((moved & (1L << i)) != 0) now[i] = (short) (in.readByte() << 8);
+        for (int i = 64; i < count; i++) now[i] = (short) (in.readByte() << 8);
         return now;
     }
+
+    /** A turret's angle (65536ths of a turn) to the nearest 256th, as it goes on the wire. */
+    static int turretByte(short v) { return ((v + 128) >> 8) & 0xFF; }
+
+    /** A turret's angle as the other end will hold it (to the nearest 256th of a turn). */
+    public static short turretAsSent(short v) { return (short) (turretByte(v) << 8); }
 
     private static boolean sameShorts(short[] cur, int most, short[] was) {
         if (cur == null) return true;
         int count = Math.min(cur.length, most);
         if (was == null || was.length != count) return false;
-        for (int i = 0; i < count; i++) if (was[i] != cur[i]) return false;
+        for (int i = 0; i < count; i++) if (was[i] != turretAsSent(cur[i])) return false;
         return true;
     }
 
@@ -401,7 +416,7 @@ public final class SnapshotCodec {
         if (cur == null) return true;
         int count = Math.min(cur.length, most);
         if (was == null || was.length != count) return false;
-        for (int i = 0; i < count; i++) if (was[i] != cur[i]) return false;
+        for (int i = 0; i < count; i++) if (was[i] != turretAsSent(cur[i])) return false;
         return true;
     }
 
@@ -639,6 +654,9 @@ public final class SnapshotCodec {
         private static short[] packShorts(Out out, short[] cur, int most, short[] was) throws IOException {
             if (cur == null) { out.writeByte(0); return was; } // no news: whatever they hold stands
             int count = Math.min(cur.length, most);
+            short[] q = new short[count]; // as the joiner will hold them
+            for (int i = 0; i < count; i++) q[i] = turretAsSent(cur[i]);
+            cur = q;
             writeShorts(out, cur, count, was);
             if (was != null && was.length == count) {
                 boolean changed = false;

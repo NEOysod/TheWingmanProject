@@ -6,7 +6,7 @@ import java.io.IOException;
 public final class Msg {
     private Msg() {}
 
-    public static final int PROTOCOL_VERSION = 67;
+    public static final int PROTOCOL_VERSION = 68; // 68: the campaign radar (RADAR, RADAR_WATCH); 67: angles back to 256ths on the wire
 
     // client -> host
     public static final byte HELLO = 1;     // int protocol, UTF name, ModList

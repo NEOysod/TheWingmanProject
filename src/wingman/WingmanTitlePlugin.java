@@ -271,7 +271,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     if (form.status.isEmpty() || form.statusColor != Panel.BAD) { form.status = link.getError(); form.statusColor = Panel.BAD; }
                     hostLine = "";
                 }
-                if (state == ClientLink.State.CONNECTED) { form.status = "Connected to " + connectedTo + "."; form.statusColor = Panel.GOOD; }
+                if (state == ClientLink.State.CONNECTED) { form.status = "Connected to " + connectedTo + ("UDP only".equals(ClientLink.get().how) ? " (by UDP only)." : "."); form.statusColor = Panel.GOOD; }
                 if (state != ClientLink.State.CONNECTED) {
                     welcomed = false; withHost = ""; roster = null; lobbyOpen = false; lobbyShown = false; JoinSetup.lobbyPick = null;
                     lobby.refit.saveDraft(); refitMember = ""; refitData = null; if (lobby.page == LobbyScreen.REFIT) lobby.page = LobbyScreen.FLEET;
@@ -457,6 +457,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     @Override
     public void processInputPreCoreControls(float amount, List<InputEventAPI> events) {
         if (broken || !onTitle() || events == null) return;
+        if (TitleMenu.gameBusy()) return; // the game's own dialog or codex is open: its keys and clicks (see TitleMenu.gameBusy)
         try {
             if (!clicked.isEmpty()) { // clicks on key hints: as if those keys were pressed, before the real ones
                 List<InputEventAPI> all = new ArrayList<InputEventAPI>(clicked);
@@ -547,6 +548,33 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 }
                 else if (e.getEventValue() == 1) { open = false; e.consume(); }       // Escape closes the panel
                 else if (e.getEventValue() == 59) { helpPage = 0; e.consume(); }        // F1: how to use
+                else if (e.getEventValue() == 64 && ClientLink.get().ownCode != null) { // F6: copy our join code, for the host
+                    String where = Clip.copy(ClientLink.get().ownCode);
+                    codeNote = where == null ? "Copied. Paste it to the host." : "Couldn't use the clipboard: written to " + where + ".";
+                    e.consume();
+                }
+                else if (e.getEventValue() == 65 && ClientLink.get().getState() != ClientLink.State.CONNECTING) { // F7: clear the address
+                    form.address.setLength(0);
+                    form.field = 0;
+                    form.status = "";
+                    e.consume();
+                }
+                else if (e.getEventValue() == 66 && ClientLink.get().getState() != ClientLink.State.CONNECTING) { // F8: the clipboard in place of the address
+                    String clip = Clip.paste();
+                    form.address.setLength(0);
+                    form.field = 0;
+                    form.paste(clip);
+                    form.status = clip.isEmpty() ? "Nothing on the clipboard to paste." : "";
+                    form.statusColor = Panel.WARN;
+                    e.consume();
+                }
+                else if (e.getEventValue() == 211 && ClientLink.get().getState() == ClientLink.State.CONNECTING) { // Delete (STOP): give up waiting
+                    ClientLink.get().disconnect();
+                    codeNote = "";
+                    form.status = "Stopped.";
+                    form.statusColor = Panel.DIM;
+                    e.consume();
+                }
                 else if (e.getEventValue() == 61) { settings.open(null); e.consume(); } // F3: settings
                 else if (e.getEventValue() == 60) {                                     // F2: compatibility report
                     if (cfg == null) cfg = WingmanConfig.load();
@@ -672,6 +700,9 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private void note(String text, java.awt.Color color) { lobbyNote = text; lobbyNoteColor = color; }
+
+    /** What became of COPY MY CODE ("Copied."), shown under the code. */
+    private String codeNote = "";
 
     /** A refit made in the game's own refit screen (the Wingman: Refit mission): onto the ship's refit page. */
     private void gameRefit() {
@@ -995,6 +1026,16 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         boolean connected = state == ClientLink.State.CONNECTED;
         d.section(connected ? "Connection" : "Join a game");
         form.doc(d, state == ClientLink.State.CONNECTING);
+        String own = state == ClientLink.State.CONNECTING ? ClientLink.get().ownCode : null;
+        String noOwn = state == ClientLink.State.CONNECTING ? ClientLink.get().ownCodeProblem : null;
+        if (own != null) {
+            // The host's router didn't let us straight in: our code, for the host to paste (see JoinCode).
+            d.callout("No answer yet. Send the host YOUR code below (COPY MY CODE, then paste it in Discord). They paste it in the CO-OP panel on their map: LET IN BY CODE. You are let in as soon as they do; this waits 3 minutes.", Panel.WARN);
+            d.line("Your code:  " + own, Panel.TEXT);
+            if (!codeNote.isEmpty()) d.line(codeNote, Panel.GOOD);
+        } else if (noOwn != null) {
+            d.callout("No answer yet, and " + noOwn + ".", Panel.WARN);
+        }
         if (connected) {
             d.section("The host");
             if (!hostLine.isEmpty()) d.line(hostLine, Panel.GOOD);
@@ -1042,9 +1083,13 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 : state == ClientLink.State.CONNECTING ? "CONNECTING..." : "CONNECT";
         d.buttons(Panel.Doc.button(main, 28, Panel.GOOD),
                 connected ? Panel.Doc.button("LOBBY", 62, Style.ACCENT) : null,
+                own != null ? Panel.Doc.button("COPY MY CODE", 64, Panel.WARN) : null,
+                state == ClientLink.State.CONNECTING ? Panel.Doc.button("STOP", 211, Panel.BAD) : null,
+                state != ClientLink.State.CONNECTING ? Panel.Doc.button("PASTE ADDRESS", 66, Style.ACCENT) : null,
+                state != ClientLink.State.CONNECTING && form.address.length() > 0 ? Panel.Doc.button("CLEAR ADDRESS", 65, Style.ACCENT) : null,
                 Panel.Doc.button("HOW TO", 59, Style.ACCENT), Panel.Doc.button("MODS", 60, Style.ACCENT), Panel.Doc.button("SETTINGS", 61, Style.ACCENT));
         d.keys((canJoin ? "Enter: join the battle" : form.address.length() == 0 ? "Enter: save name" : "Enter: connect")
-                + "     Tab: next field     Ctrl+V: paste     F1: how to use     F2: mods     F3: settings     Esc: main menu");
+                + "     Tab: next field     Ctrl+V: paste     Delete: clear the box     F7: clear address     F8: paste address     F1: how to use     F2: mods     F3: settings     Esc: main menu");
         return d;
     }
 
@@ -1097,6 +1142,12 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
 
     private void renderScaled(ViewportAPI viewport) {
         if (broken || !onTitle()) return;
+        if (TitleMenu.gameBusy()) { // the game's own dialog or codex is open: nothing of ours over it, until it closes
+            screenUp = false;
+            panel.hide();
+            wasDown = wasClickDown = wasLobbyDown = Mouse.isButtonDown(0);
+            return;
+        }
         try {
             ClientLink.State state = ClientLink.get().getState();
             boolean over = overButton();

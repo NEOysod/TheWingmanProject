@@ -42,18 +42,36 @@ final class SavedJoin {
         return s.length() > max ? s.substring(0, max) : s;
     }
 
-    /** The host part of "host" or "host:port". */
+    /**
+     * The host part of "host", "host:port", an IPv6 address ("2001:db8::1", or "[2001:db8::1]:24816" with a port).
+     * A bare IPv6 address has more than one colon and no port: the last colon is not a port's.
+     */
     static String hostOf(String address) {
-        int i = address.lastIndexOf(':');
-        return (i > 0 ? address.substring(0, i) : address).trim();
+        String a = address.trim();
+        if (a.startsWith("[")) {
+            int close = a.indexOf(']');
+            return close > 0 ? a.substring(1, close).trim() : a.substring(1).trim();
+        }
+        if (a.indexOf(':') != a.lastIndexOf(':')) return a; // IPv6 without brackets: all of it is the address
+        int i = a.lastIndexOf(':');
+        return (i > 0 ? a.substring(0, i) : a).trim();
     }
 
-    /** The port part of "host:port", or the fallback if none (or nonsense) was given. */
+    /** The port part of "host:port" or "[v6]:port", or the fallback if none (or nonsense) was given. */
     static int portOf(String address, int fallback) {
-        int i = address.lastIndexOf(':');
+        String a = address.trim();
+        int i;
+        if (a.startsWith("[")) {
+            int close = a.indexOf(']');
+            if (close < 0 || close + 1 >= a.length() || a.charAt(close + 1) != ':') return fallback;
+            i = close + 1;
+        } else {
+            if (a.indexOf(':') != a.lastIndexOf(':')) return fallback; // bare IPv6: no port
+            i = a.lastIndexOf(':');
+        }
         if (i <= 0) return fallback;
         try {
-            int p = Integer.parseInt(address.substring(i + 1).trim());
+            int p = Integer.parseInt(a.substring(i + 1).trim());
             return p >= 1 && p <= 65535 ? p : fallback;
         } catch (NumberFormatException e) {
             return fallback;

@@ -18,6 +18,24 @@ public final class ClientLink {
 
     private ClientLink() {}
 
+    /**
+     * Connect by UDP alone, without trying TCP first (WingmanConfig.connectUdpOnly). Either way, when TCP can't
+     * reach the host, UDP alone is tried next: a host behind a tunnel that passes only UDP (playit.gg's free tier).
+     */
+    public static volatile boolean udpOnly;
+    /** How the connection was made, for the form and the log: "TCP" or "UDP only". */
+    public volatile String how = "";
+    /**
+     * Joining by a host's code (see JoinCode) whose router doesn't let us in unasked: our own code, for the host to
+     * paste into its lobby; null when not needed (or not known yet). Shown on the join form while it waits.
+     */
+    public volatile String ownCode;
+    /** Why no code of our own could be made, if so (shown instead of the code). */
+    public volatile String ownCodeProblem;
+    /** How long a connection by code waits for the host to paste our code (ms). */
+    static final long CODE_WAIT_MS = 180000;
+    private volatile Thread connecting;
+
     public State getState() {
         Conn c = conn;
         if (state == State.CONNECTED && c != null && !c.isClosed() && c.idleMillis() > HostSession.LINK_TIMEOUT_MS) {
@@ -72,15 +90,59 @@ public final class ClientLink {
         state = State.CONNECTING;
         refused = null;
         Pings.forget();
+        ownCode = null;
+        ownCodeProblem = null;
         Thread t = new Thread(new Runnable() {
             public void run() {
                 try {
-                    final Conn c = Conn.open(address, port);
+                    Conn opened = null;
+                    String tcpWhy = null;
+                    String target = address;
+                    JoinCode code = JoinCode.decode(address);
+                    if (JoinCode.looksLikeCode(address) && code == null) throw new IOException("that join code is mistyped or cut off: copy it again");
+                    if (code != null && code.joiner) throw new IOException("that is a joiner's code: it goes into the host's lobby, under \"Let a friend in by code\"");
+                    if (code != null) {
+                        // A router that lets in what it is sent (many do for IPv6): straight in, by TCP as ever.
+                        if (code.v6 != null && !udpOnly && JoinCode.ownV6() != null) {
+                            String v6 = java.net.InetAddress.getByAddress(code.v6).getHostAddress();
+                            try { opened = Conn.open(v6, code.port); target = v6; }
+                            catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); }
+                        }
+                        // Otherwise by UDP to every place in the code at once, showing our own code for the host
+                        // to paste: once it does, both send to each other and the routers let both in.
+                        if (opened == null) {
+                            try {
+                                opened = new Conn(ReliableUdp.connect(code.places(), CODE_WAIT_MS, new ReliableUdp.Opening() {
+                                    public void ownCode(JoinCode mine) {
+                                        if (mine != null) ownCode = mine.encode();
+                                        else ownCodeProblem = "this PC has no IPv6, and no STUN server answered, so it has no code of its own: the host's router must let it in by itself";
+                                    }
+                                }));
+                            } catch (IOException e) {
+                                throw new IOException(Thread.currentThread().isInterrupted() ? "stopped"
+                                        : "the host's PC could not be reached by its code (" + e.getMessage() + "). If it showed your code, did the host paste it?");
+                            }
+                        }
+                        ownCode = null;
+                    } else if (!udpOnly) {
+                        try { opened = Conn.open(address, port); }
+                        catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); }
+                    }
+                    if (opened == null && code == null) {
+                        try { opened = Conn.openUdp(address, port); }
+                        catch (IOException e) {
+                            throw new IOException((tcpWhy == null ? "" : "TCP: " + tcpWhy + "; ") + "UDP: " + e.getMessage());
+                        }
+                    }
+                    final Conn c = opened;
+                    final String fTarget = target;
+                    final int fPort = code != null ? code.port : port;
+                    how = (c.udpOnly() ? "UDP only" : "TCP") + (code != null ? ", by code" : "");
                     // The host may offer UDP for updates and controls; that is settled here, out of the game's sight.
                     c.tap(new Conn.Tap() {
                         public boolean take(byte type, byte[] data) {
                             if (type == Msg.UDP_OFFER) {
-                                startUdp(c, address, data);
+                                startUdp(c, fTarget, fPort, data);
                                 return true;
                             }
                             if (type == Msg.MOD) { // another mod's message: waits for the game thread (WingmanAPI.deliver)
@@ -116,18 +178,25 @@ public final class ClientLink {
                     c.send(Msg.HELLO, w.done());
                     c.offerCompression();
                     c.measureLatency();
+                    if (connecting != Thread.currentThread()) { c.close("stopped"); return; } // given up meanwhile
                     conn = c;
                     state = State.CONNECTED;
                 } catch (IOException e) {
+                    if (connecting != Thread.currentThread()) return; // stopped by the player: already back to idle
                     error = "Could not reach the host (" + Redact.scrub(String.valueOf(e.getMessage())) + ")";
                     state = State.FAILED;
                 } catch (Throwable e) { // anything else, such as the game's sandbox refusing a class
+                    if (connecting != Thread.currentThread()) return;
                     error = "Could not connect: " + Redact.scrub(String.valueOf(e));
                     state = State.FAILED;
+                } finally {
+                    ownCode = null;
+                    if (connecting == Thread.currentThread()) connecting = null;
                 }
             }
         }, "Wingman-connect");
         t.setDaemon(true);
+        connecting = t;
         t.start();
     }
 
@@ -139,16 +208,23 @@ public final class ClientLink {
     /** Why UDP is not in use, for the log; empty if it is or was never offered. */
     public volatile String udpProblem = "";
 
-    private void startUdp(Conn c, String address, byte[] offer) {
+    /**
+     * The UDP side road, to the address and port we connected to. (Until Dec 4 to the port the host named, its own
+     * 24816: through a tunnel or a port forward whose outside port differs, such as playit.gg's, the hellos went
+     * nowhere, and every update and control went by the connection, a lost datagram holding up all behind it.)
+     */
+    private void startUdp(Conn c, String address, int connectedPort, byte[] offer) {
         if (!Conn.udp) { udpProblem = "switched off in the settings"; return; }
         try {
             if (!Udp.available()) { udpProblem = "the game does not allow UDP sockets"; return; }
             In in = Msg.reader(offer);
             long token = in.readLong();
-            int port = in.readInt();
+            in.readInt(); // the host's own port number: the one we reached it on is the one to use
+            int port = connectedPort;
             Udp.Client old = udp;
             if (old != null) old.close();
-            udp = new Udp.Client(address, port, token, c);
+            ReliableUdp.Stream st = c.udpStream();
+            udp = st != null ? new Udp.Client(st, token, c) : new Udp.Client(address, port, token, c);
             udpProblem = "";
         } catch (Throwable t) {
             udpProblem = String.valueOf(t);
@@ -189,12 +265,23 @@ public final class ClientLink {
     /** How the UDP road stands, for the log. */
     public String describeUdp() {
         Udp.Client u = udp;
+        Conn c = conn;
+        String how = c != null && c.udpOnly() ? "connected by UDP only; " : "";
+        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream();
+        return describeSideRoad(u);
+    }
+
+    private String describeSideRoad(Udp.Client u) {
         if (u == null) return udpProblem.isEmpty() ? "UDP not offered by the host" : "no UDP: " + udpProblem;
         return (u.up ? (u.sendControlsHere ? "UDP in use" : "UDP open, host is using TCP") : "UDP: no answer from the host yet")
                 + ", " + u.updatesIn + " updates in " + u.piecesIn + " pieces by UDP so far, " + u.incomplete + " never completed";
     }
 
     public synchronized void disconnect() {
+        Thread opening = connecting; // still connecting (waiting for the host to paste our code): stop it
+        connecting = null;
+        if (opening != null && opening != Thread.currentThread()) opening.interrupt();
+        ownCode = null;
         Udp.Client u = udp;
         if (u != null) u.close();
         udp = null;

@@ -84,7 +84,8 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
             long now = System.currentTimeMillis();
             if (cfg == null || now - cfgAt > 5000) { cfg = WingmanConfig.load(); cfgAt = now; }
             HostSession s = HostSession.active();
-            if (!cfg.playerList || s == null || s.getPlayers().isEmpty()) { hits.clear(); return; }
+            // (Shown while hosting even before anyone has come: it holds the join code, see codeFoot.)
+            if (!cfg.playerList || s == null) { hits.clear(); return; }
             CampaignUIAPI ui = Global.getSector().getCampaignUI();
             if (ui == null || ui.isShowingDialog() || ui.getCurrentCoreTab() != null) { hits.clear(); return; } // only over the map itself
             if (ChatBox.host.sender == null) ChatBox.host.sender = new ChatBox.Sender() {
@@ -200,6 +201,20 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
             FriendRefitPanel.openFor(pl.name);
         } else if (p[0].equals("perm") && pl != null && p.length > 2) {
             setPermission(pl, Integer.parseInt(p[2]));
+        } else if (p[0].equals("copycode")) {
+            HostSession s = HostSession.active();
+            String code = s == null ? null : s.joinCode();
+            if (code == null) codeNote("No code yet: this PC has no IPv6 and no STUN server has answered (yet).", Panel.WARN);
+            else {
+                String where = Clip.copy(code);
+                codeNote(where == null ? "Copied. Friends paste it where the host address goes." : "Couldn't use the clipboard: written to " + where + ".", where == null ? Panel.GOOD : Panel.WARN);
+            }
+        } else if (p[0].equals("letin")) {
+            HostSession s = HostSession.active();
+            String text = Clip.paste();
+            String why = s == null ? "Not hosting." : text.isEmpty() ? "Copy your friend's code first (they press COPY MY CODE), then click here." : s.letIn(text);
+            if (why == null) codeNote("Letting your friend in: they connect within seconds (this keeps trying for 3 minutes).", Panel.GOOD);
+            else codeNote(why, Panel.WARN);
         }
         builtAt = 0; // shown as it now is
     }
@@ -361,7 +376,8 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
     private float drawList(List<Row> rows, int waiting, int wished, int forSale, boolean chatMin) {
         String body = Style.body();
         float headH = Style.lineHeight(Style.SMALL_FONT) + 16f;
-        float footH = 30f + 14f + Style.lineHeight(Style.SMALL_FONT) + 4f, moreH = 22f; // the OFFICER LINKS button, and a line under it
+        float codeH = 30f + 8f + Style.lineHeight(Style.SMALL_FONT) + 6f; // the join code buttons and their line (codeFoot)
+        float footH = 30f + 14f + Style.lineHeight(Style.SMALL_FONT) + 4f + codeH, moreH = 22f; // the OFFICER LINKS button, and a line under it
         float sw = Style.sw(), sh = Style.sh();
         // Room for friends: up to most of the screen's height; past that the list scrolls (the wheel, or the arrows).
         Row host = rows.isEmpty() ? null : rows.get(0);
@@ -428,9 +444,10 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
         if (upLine) top = more("up", scroll > 0 ? scroll + " more above" : "", x, top);
         for (int i = scroll; i <= last; i++) top = row(friends.get(i), x, top, body);
         if (scrolls) top = more("down", last < friends.size() - 1 ? (friends.size() - 1 - last) + " more below   (wheel to scroll)" : "", x, top);
-        // The foot: the officer links page for everyone (on the friend whose row is open, if one is).
-        float fy = y + footH - 8f - 30f;
+        // The foot: the join code, then the officer links page for everyone (on the friend whose row is open, if one is).
         Style.fill(x + 8f, y + footH - 2f, W - 16f, 1f, Style.alpha(Style.RULE, 60));
+        codeFoot(x, y + footH - 8f);
+        float fy = y + footH - codeH - 8f - 30f;
         float half = (W - 24f - 8f) / 2f;
         Widgets.box(x + 12f, fy, half, 30f, "OFFICER LINKS", Style.ACCENT, false);
         hits.add(x + 12f, fy, half, 30f, "links");
@@ -441,6 +458,34 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
         Style.text("Click a friend to manage them.", Style.SMALL_FONT, Style.FAINT, x + 12f, fy - 4f, W - 24f);
         Style.textRight(Keys.name("officerLinks") + " / " + Keys.name("wishLists"), Style.SMALL_FONT, Style.FAINT, x + W - 12f, fy - 4f);
         return y;
+    }
+
+    /** What became of the code buttons, shown under them for a while. */
+    private static String codeNote = "";
+    private static Color codeNoteColor = Style.DIM;
+    private static long codeNoteAt;
+
+    private static void codeNote(String text, Color c) { codeNote = text; codeNoteColor = c; codeNoteAt = System.currentTimeMillis(); }
+
+    /**
+     * The join code buttons (see JoinCode): COPY JOIN CODE puts this host's code on the clipboard, for friends to
+     * paste where an address goes; LET IN BY CODE takes a friend's code from the clipboard (when this PC's router
+     * didn't let them in by themselves) and sends to them until they are in. Returns the height used.
+     */
+    private float codeFoot(float x, float top) {
+        HostSession s = HostSession.active();
+        if (s == null) return 0f;
+        float half = (W - 24f - 8f) / 2f, y = top - 30f;
+        boolean letting = s.lettingIn();
+        Widgets.box(x + 12f, y, half, 30f, "COPY JOIN CODE", Style.ACCENT, false);
+        hits.add(x + 12f, y, half, 30f, "copycode");
+        Widgets.box(x + 12f + half + 8f, y, half, 30f, letting ? "LETTING IN..." : "LET IN BY CODE", letting ? Panel.GOOD : Style.ACCENT, letting && (System.currentTimeMillis() / 600) % 2 == 0);
+        hits.add(x + 12f + half + 8f, y, half, 30f, "letin");
+        float lh = Style.lineHeight(Style.SMALL_FONT);
+        boolean fresh = !codeNote.isEmpty() && System.currentTimeMillis() - codeNoteAt < 20000;
+        String line = fresh ? codeNote : "No virtual LAN needed: friends paste your code where the host address goes.";
+        Style.text(Widgets.fit(line, Style.SMALL_FONT, W - 24f), Style.SMALL_FONT, fresh ? codeNoteColor : Style.FAINT, x + 12f, y - 4f, W - 24f);
+        return 30f + 8f + lh + 6f;
     }
 
     /** A round trip's colour: fine, slow, bad. */

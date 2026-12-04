@@ -152,6 +152,23 @@ public class MotionTest {
             check(!k.check(300f, 0f, eng, true), "a burn drive running on either side: never taken for a knock");
             check(k.taken == 2, "and each one taken up counted");
         }
+        // an uneven link: the host took our controls up late for a moment, so its speed differed, then came back
+        {
+            Motion.Knocks k = new Motion.Knocks();
+            float eng = 300f, hold = Motion.Knocks.hold(0.12f); // updates 120 ms late on average
+            check(hold > 0.3f && hold <= 0.5f, "an uneven link: a difference must last about a third of a second (" + hold + ")");
+            check(Motion.Knocks.hold(0.005f) < 0.07f, "an even link: hardly longer than two comparisons, as before");
+            boolean took = false;
+            for (int i = 0; i < 4; i++) took |= k.check(160f, 0f, eng, false, 10f + i * 0.05f, hold); // 150 ms of late thrust
+            took |= k.check(-150f, 0f, eng, false, 10.2f, hold); // the controls arrived: the other way now
+            took |= k.check(5f, 0f, eng, false, 10.25f, hold);
+            check(!took && k.taken == 0, "controls taken up late on the host: not taken for a knock either way");
+            for (int i = 0; i <= 10; i++) took |= k.check(280f, 0f, eng, false, 20f + i * 0.05f, hold); // a pull that lasts
+            check(took && k.taken == 1 && Math.abs(k.dx - 280f) < 1e-3f, "a pull on the host that lasts: still taken up");
+            k.reset();
+            check(!k.check(250f, 0f, eng, false, 30f, 0f) && k.check(250f, 0f, eng, false, 30.05f, 0f),
+                    "a knock plain in the host's figures: taken up from the second comparison, as before");
+        }
 
         // the jitter buffer's clock (Smoother.Delay) following the link's delay as it rises and falls
         {

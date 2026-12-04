@@ -51,11 +51,17 @@
     # working: the mod finds that out by itself. Set on both PCs. false: TCP only, as before.
     "useUdp": true,
 
+    # Joiner. Everything can also go by UDP alone: when TCP can't reach the host (a tunnel such as playit.gg's
+    # free tier passes only UDP), the connection is made by UDP instead, on the same port, by itself. true: go
+    # straight to UDP without trying TCP first (saves up to 5 s of waiting). The host needs nothing set: it
+    # answers both. Needs "useUdp" on the host.
+    "connectUdpOnly": false,
+
     # true: enemy ships, fighters and missiles that nobody on your side can see (they are in the fog of war,
     # not on anyone's radar) are only reported to joiners about once a second instead of constantly, and in
     # full again the moment they come into view. Saves bandwidth in big battles. An enemy that is firing or
     # being hit is always reported. false: everything is reported all the time.
-    "trimUnseen": false,
+    "trimUnseen": true,
 
     # Join password. Empty: anyone who can reach this PC on the port below can join.
     # Set one if you host on a shared virtual LAN (a public Radmin or Hamachi network, for example).
@@ -120,6 +126,11 @@
     # single player, and is quietly kept in step with the real ship on the host. false: your ship only
     # moves when the host's answer arrives (the old behaviour; steadier on a very bad connection).
     "predictOwnShip": true,
+
+    # My ship: knock and jump checks (joiner). true: your ship takes up knocks and jumps that happened only on
+    # the host (a mod's pull, a collision that went differently, a teleport), and is left alone a moment after
+    # one. false: it is kept in step as in 0.9.4-beta, for comparing on a far-away or uneven link.
+    "ownShipChecks": true,
 
     # How much difference from the host's positions a joiner leaves alone before correcting it. Ships,
     # fighters and missiles are carried along by your own game's physics; a small gap to the host's figure

@@ -165,6 +165,14 @@ public final class Smoother {
         private float windowStart = -1f, baseNow = Float.MAX_VALUE, basePrev = Float.MAX_VALUE, maxLateNow, maxLatePrev,
                 lastHostTime = -1f, spacing = 1f / 30f, lastClock = -1f, wantBase, riseFrom = -1f, riseMin;
         public float delay = 0.1f, base = Float.NaN;
+        /**
+         * The promptest an update has ever arrived (clock - host time), this battle. The base follows a delay that
+         * creeps up (a queue filling on the way, slowly) unseen; base - floor shows it: how far behind the road's
+         * own delay everything now arrives.
+         */
+        public float floor = Float.MAX_VALUE;
+        /** How much later than at their promptest this battle updates now arrive (s): what is queued on the way. */
+        public float queued() { return Float.isNaN(base) || floor == Float.MAX_VALUE ? 0f : Math.max(0f, base - floor); }
         /** What the delay is moving toward. */
         public float want = 0.1f;
 
@@ -172,6 +180,7 @@ public final class Smoother {
         public void update(float clock, float hostTime) {
             float gap = clock - hostTime;
             if (!Float.isNaN(base) && Math.abs(gap - base) > 1.5f) { // the clocks jumped apart (a pause, a new battle): start over
+                floor = Float.MAX_VALUE;
                 base = Float.NaN; baseNow = basePrev = Float.MAX_VALUE; maxLateNow = maxLatePrev = 0f; windowStart = -1f; riseFrom = -1f;
             }
             if (windowStart < 0f || clock - windowStart > 3f) {
@@ -184,6 +193,7 @@ public final class Smoother {
                 if (clock - riseFrom >= 0.5f) { baseNow = basePrev = riseMin; maxLateNow = maxLatePrev = 0f; windowStart = clock; riseFrom = -1f; }
             } else riseFrom = -1f;
             if (gap < baseNow) baseNow = gap;
+            if (gap < floor) floor = gap;
             wantBase = Math.min(baseNow, basePrev);
             if (Float.isNaN(base)) base = wantBase;
             float late = Math.max(0f, Math.min(MAX_DELAY, gap - wantBase));

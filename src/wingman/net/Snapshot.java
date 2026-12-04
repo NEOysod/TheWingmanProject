@@ -240,11 +240,11 @@ public final class Snapshot {
                 w.out.writeShort(packFacing(s.facing));
                 if ((parts & P_MOVING) != 0) { w.out.writeShort(vx); w.out.writeShort(vy); w.out.writeShort(av); }
                 if ((parts & P_FLUX) != 0) { w.out.writeFloat(s.flux); w.out.writeFloat(s.hardFlux); }
-                if ((parts & P_SHIELD) != 0) w.out.writeShort(packFacing(s.shieldFacing));
+                if ((parts & P_SHIELD) != 0) w.out.writeByte(packAngle(s.shieldFacing));
                 if ((parts & P_WEAPONS) != 0) {
                     int n = Math.min(s.weaponAngles.length, 255);
                     w.out.writeByte(n);
-                    for (int i = 0; i < n; i++) w.out.writeShort(s.weaponAngles[i]);
+                    for (int i = 0; i < n; i++) w.out.writeByte(SnapshotCodec.turretByte(s.weaponAngles[i]));
                 }
                 if ((parts & P_FIRING) != 0) w.out.writeVarLong(s.firing);
                 if (counted) {
@@ -270,7 +270,7 @@ public final class Snapshot {
                 w.out.writeFloat(m.y);
                 w.out.writeShort(packSpeed(m.vx, SPEED));
                 w.out.writeShort(packSpeed(m.vy, SPEED));
-                w.out.writeShort(packFacing(m.facing));
+                w.out.writeByte(packAngle(m.facing));
                 if (av != 0) w.out.writeShort(av);
                 w.out.writeShort(Math.round(clamp(m.flightTime, 0f, 1300f) * 50f));
             }
@@ -311,10 +311,10 @@ public final class Snapshot {
             s.facing = unpackFacing(in.readShort());
             if ((parts & P_MOVING) != 0) { s.vx = in.readShort() / SPEED; s.vy = in.readShort() / SPEED; s.angVel = in.readShort() / TURN; }
             if ((parts & P_FLUX) != 0) { s.flux = in.readFloat(); s.hardFlux = in.readFloat(); }
-            if ((parts & P_SHIELD) != 0) s.shieldFacing = unpackFacing(in.readShort());
+            if ((parts & P_SHIELD) != 0) s.shieldFacing = unpackAngle(in.readByte());
             if ((parts & P_WEAPONS) != 0) {
                 s.weaponAngles = new short[in.readByte() & 0xFF];
-                for (int wi = 0; wi < s.weaponAngles.length; wi++) s.weaponAngles[wi] = in.readShort();
+                for (int wi = 0; wi < s.weaponAngles.length; wi++) s.weaponAngles[wi] = (short) (in.readByte() << 8);
             }
             if ((parts & P_FIRING) != 0) s.firing = in.readVarLong();
             if ((rawFlags & F_SHOTS) != 0) {
@@ -348,7 +348,7 @@ public final class Snapshot {
             m.y = in.readFloat();
             m.vx = in.readShort() / SPEED;
             m.vy = in.readShort() / SPEED;
-            m.facing = unpackFacing(in.readShort());
+            m.facing = unpackAngle(in.readByte());
             if ((flags & MP_TURNING) != 0) m.angVel = in.readShort() / TURN;
             m.flightTime = (in.readShort() & 0xFFFF) / 50f;
             if (bad(m.x) || bad(m.y)) continue;

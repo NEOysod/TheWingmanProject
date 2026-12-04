@@ -82,6 +82,14 @@ public class NetTest {
      * Extra ones are allowed: something the host no longer has is carried on for a moment, and the joiner,
      * which has removed it already, passes over it.
      */
+    /** Turret angles as the joiner holds them: to the nearest 256th of a turn (protocol 67, as 0.9.4-beta). */
+    static short[] asSent(short[] a) {
+        if (a == null) return null;
+        short[] q = new short[a.length];
+        for (int i = 0; i < a.length; i++) q[i] = SnapshotCodec.turretAsSent(a[i]);
+        return q;
+    }
+
     static boolean alike(Snapshot cs, Snapshot g) {
         if (g.tick != cs.tick || g.ships.size() < cs.ships.size() || g.missiles.size() < cs.missiles.size() || g.hostTime != cs.hostTime) return false;
         Map<Integer, Snapshot.ShipState> gs = new HashMap<Integer, Snapshot.ShipState>();
@@ -92,9 +100,9 @@ public class NetTest {
             float fluxBand = x.exact ? 0.51f : x.fluxStep + 0.6f;
             boolean ok = Math.abs(x.x - y.x) <= 0.54f && Math.abs(x.y - y.y) <= 0.54f && turnApart(x.facing, y.facing) < 0.1f
                     && Math.abs(x.flux - y.flux) <= fluxBand && (x.flux > 0f) == (y.flux > 0f)
-                    && (x.firing | y.firing) == y.firing && Arrays.equals(x.weaponAngles, y.weaponAngles)
+                    && (x.firing | y.firing) == y.firing && Arrays.equals(asSent(x.weaponAngles), y.weaponAngles)
                     && x.flags == y.flags && x.system == y.system && x.cloak == y.cloak && Math.abs(x.hull - y.hull) < 0.0001f && Math.abs(x.vx - y.vx) < 0.57f
-                    && turnApart(x.shieldFacing, y.shieldFacing) < 0.1f && Math.abs(x.angVel - y.angVel) < 0.36f;
+                    && turnApart(x.shieldFacing, y.shieldFacing) < 2.2f && Math.abs(x.angVel - y.angVel) < 0.36f;
             if (ok && x.exact) ok = Math.abs(x.x - y.x) <= 0.032f;
             if (!ok && System.getProperty("why") != null) System.out.println("ship " + x.netId + " host x" + x.x + " y" + x.y + " f" + x.facing + " vx" + x.vx + " w" + x.angVel + " flux" + x.flux + " firing" + x.firing + " flags" + x.flags
                     + " | joiner x" + y.x + " y" + y.y + " f" + y.facing + " vx" + y.vx + " w" + y.angVel + " flux" + y.flux + " firing" + y.firing + " flags" + y.flags + " angles " + Arrays.equals(x.weaponAngles, y.weaponAngles));
@@ -413,6 +421,148 @@ public class NetTest {
             check("controls that arrive after newer ones are ignored", udpPlayer.input.seq == 77 && udpPlayer.input.has(InputState.FIRE));
             link.disconnect();
             long dEnd = System.currentTimeMillis() + 2000; while (System.currentTimeMillis() < dEnd && host.getPlayers().contains(udpPlayer)) { host.pump(); Thread.sleep(10); }
+
+            // by UDP alone (a tunnel such as playit.gg's free tier): the same join, the same messages, updates still by the UDP side road
+            ClientLink.udpOnly = true;
+            link.connect("127.0.0.1", port, "UdpOnly", MODS, "", "");
+            HostSession.Player only = null;
+            long oEnd = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < oEnd && (only == null || !link.describeUdp().contains("UDP open"))) {
+                host.pump();
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("UdpOnly")) only = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            check("a joiner connects by UDP alone and is let in (" + link.how + ", " + link.describeUdp() + ")", only != null && "UDP only".equals(link.how) && link.getConn().udpOnly());
+            check("its updates still go by the UDP side road, to the port it connected to (" + link.describeUdp() + ")", link.describeUdp().startsWith("connected by UDP only; UDP open"));
+            {   // and its updates in full too: on the stream (the same road) one would hold up everything behind it
+                only.needsSync = false;
+                SnapshotCodec.Decoder od = new SnapshotCodec.Decoder();
+                int keysByUdp = 0, byStream = 0;
+                long kEnd2 = System.currentTimeMillis() + 3000;
+                for (int f = 0; System.currentTimeMillis() < kEnd2 && keysByUdp < 2; f++) {
+                    advance(cs, cs.tick + 1, 1 / 60f);
+                    host.pump();
+                    if (f == 20) { link.getConn().send(Msg.NEED_KEY, Msg.EMPTY); Thread.sleep(50); host.pump(); }
+                    host.broadcastUpdate(cs);
+                    Thread.sleep(15);
+                    Conn.Packet tp; while ((tp = link.getConn().poll()) != null) if (tp.type == Msg.SNAPSHOT_D) byStream++;
+                    byte[] u; while ((u = link.pollUpdate()) != null) { if (u[0] == 1) keysByUdp++; if (od.decode(u) != null) link.ack(od.ackEpoch(), od.ackTick()); }
+                }
+                check("connected by UDP alone, updates in full go by UDP as well, asked for or not (" + keysByUdp + " by UDP, " + byStream + " by the stream; " + host.describeUpdates() + ")",
+                        keysByUdp >= 2 && byStream == 0);
+            }
+            link.disconnect();
+            ClientLink.udpOnly = false;
+            long oGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < oGone && host.getPlayers().contains(only)) { host.pump(); Thread.sleep(10); }
+            check("and leaves cleanly", !host.getPlayers().contains(only));
+
+            // through a tunnel like playit.gg's: another port, UDP only, each joiner's flow relayed to the host's port
+            final int tunnel = port + 7;
+            final java.net.DatagramSocket outside = new java.net.DatagramSocket(tunnel);
+            final java.util.Map<java.net.SocketAddress, java.net.DatagramSocket> flows = new java.util.concurrent.ConcurrentHashMap<java.net.SocketAddress, java.net.DatagramSocket>();
+            final java.net.InetSocketAddress inside = new java.net.InetSocketAddress("127.0.0.1", port);
+            Thread relay = new Thread(new Runnable() { public void run() {
+                byte[] buf = new byte[4096];
+                while (!outside.isClosed()) {
+                    try {
+                        java.net.DatagramPacket d = new java.net.DatagramPacket(buf, buf.length);
+                        outside.receive(d);
+                        final java.net.SocketAddress from = d.getSocketAddress();
+                        java.net.DatagramSocket f = flows.get(from);
+                        if (f == null) {
+                            final java.net.DatagramSocket nf = new java.net.DatagramSocket();
+                            flows.put(from, nf);
+                            f = nf;
+                            Thread back = new Thread(new Runnable() { public void run() {
+                                byte[] b2 = new byte[4096];
+                                while (!nf.isClosed()) {
+                                    try { java.net.DatagramPacket r = new java.net.DatagramPacket(b2, b2.length); nf.receive(r); outside.send(new java.net.DatagramPacket(b2, r.getLength(), from)); }
+                                    catch (Exception e) { return; }
+                                }
+                            } });
+                            back.setDaemon(true); back.start();
+                        }
+                        f.send(new java.net.DatagramPacket(buf, d.getLength(), inside));
+                    } catch (Exception e) { /* closed */ }
+                }
+            } });
+            relay.setDaemon(true); relay.start();
+            link.connect("127.0.0.1", tunnel, "Tunnel", MODS, "", "");
+            HostSession.Player viaTunnel = null;
+            long tEnd = System.currentTimeMillis() + 15000;
+            while (System.currentTimeMillis() < tEnd && (viaTunnel == null || !link.describeUdp().contains("UDP open"))) {
+                host.pump();
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("Tunnel")) viaTunnel = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            check("through a UDP-only tunnel on another port: TCP fails, UDP alone connects, and the side road goes through the tunnel too (" + link.how + "; " + link.describeUdp() + ")",
+                    viaTunnel != null && "UDP only".equals(link.how) && link.describeUdp().contains("UDP open"));
+            link.disconnect();
+            long tGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < tGone && host.getPlayers().contains(viaTunnel)) { host.pump(); Thread.sleep(10); }
+            outside.close();
+            for (java.net.DatagramSocket f : flows.values()) f.close();
+
+            // by a join code: every place in it tried at once (here IPv6 ::1 and IPv4 127.0.0.1); the side road on the same socket
+            JoinCode hc = new JoinCode();
+            hc.v6 = java.net.InetAddress.getByName("::1").getAddress();
+            hc.port = port;
+            hc.v4 = new byte[] { 127, 0, 0, 1 };
+            hc.v4port = port;
+            check("a host's join code is not taken for a joiner's", host.letIn(hc.encode()) != null);
+            ClientLink.udpOnly = true; // (straight to UDP: as when the host's router won't let TCP in)
+            link.connect(hc.encode(), 0, "ByCode", MODS, "", "");
+            HostSession.Player byCode = null;
+            long cEnd = System.currentTimeMillis() + 15000;
+            String seenOwn = null;
+            while (System.currentTimeMillis() < cEnd && (byCode == null || !link.describeUdp().contains("UDP open"))) {
+                host.pump();
+                if (link.ownCode != null) seenOwn = link.ownCode;
+                for (HostSession.Player p : host.getPlayers()) if (p.name.equals("ByCode")) byCode = p;
+                Conn lc = link.getConn();
+                if (lc != null) while (lc.poll() != null) { /* the welcome and the rest */ }
+                Thread.sleep(10);
+            }
+            ClientLink.udpOnly = false;
+            check("a joiner connects by the host's code (" + link.how + "; " + link.describeUdp() + "; " + link.getState() + " " + link.getError() + ")", byCode != null && link.how.startsWith("UDP only, by code") && link.describeUdp().contains("UDP open"));
+            link.disconnect();
+            long cGone = System.currentTimeMillis() + 3000; while (System.currentTimeMillis() < cGone && host.getPlayers().contains(byCode)) { host.pump(); Thread.sleep(10); }
+
+            // the host pastes a joiner's code: it sends to that joiner (opening its router), and stops once it is in
+            final java.net.DatagramSocket waiting = new java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1"));
+            waiting.setSoTimeout(2000);
+            JoinCode jc = new JoinCode();
+            jc.joiner = true;
+            jc.v4 = new byte[] { 127, 0, 0, 1 };
+            jc.v4port = waiting.getLocalPort();
+            String letWhy = host.letIn(jc.encode());
+            java.net.DatagramPacket punch = new java.net.DatagramPacket(new byte[100], 100);
+            boolean punched = false;
+            try { waiting.receive(punch); punched = ReliableUdp.isPunch(punch.getData(), punch.getLength()); } catch (java.io.IOException e) { /* none came */ }
+            check("the host pastes a joiner's code and sends to it (" + letWhy + ")", letWhy == null && punched && host.lettingIn());
+            waiting.close();
+            check("a mistyped code is refused with a reason", host.letIn("WM-12345-67890") != null);
+
+            // a joiner whose host never pastes its code: it shows its own code, and stops at once when the player gives up
+            ClientLink.udpOnly = true;
+            JoinCode nowhere = new JoinCode();
+            nowhere.v4 = new byte[] { 127, 0, 0, 1 };
+            nowhere.v4port = port + 3; // nothing there
+            link.connect(nowhere.encode(), 0, "Waiting", MODS, "", "");
+            long wEnd = System.currentTimeMillis() + 8000;
+            while (System.currentTimeMillis() < wEnd && link.ownCode == null && link.ownCodeProblem == null) Thread.sleep(20);
+            String own = link.ownCode;
+            JoinCode ownDecoded = own == null ? null : JoinCode.decode(own);
+            // (On a PC with IPv6 or the internet, a code; here, with neither, the reason there is none.)
+            check("waiting on a host's code, the joiner's own code is shown for the host to paste, or why there is none (" + (own == null ? link.ownCodeProblem : own.length() + " characters") + ")",
+                    ownDecoded != null && ownDecoded.joiner || own == null && link.ownCodeProblem != null);
+            link.disconnect();
+            Thread.sleep(300);
+            check("giving up stops the wait at once", link.getState() == ClientLink.State.IDLE && link.ownCode == null);
+            ClientLink.udpOnly = false;
         }
 
         // side channels
@@ -582,6 +732,32 @@ public class NetTest {
             check("steady controls: sets played in order, one a frame, lost ones made good from copies, a few skipped when late (" + seen.size() + " of 60, "
                     + buf.recovered + " from copies, " + buf.delayMs + " ms added, at most " + maxDelay + ", " + buf.skipped + " skipped)",
                     inOrder && onePerFrame && seen.size() + buf.skipped >= 58 && buf.skipped <= 4 && buf.recovered >= 10 && maxDelay <= InputBuffer.MAX_DELAY_MS);
+        }
+
+        // steady controls on a very uneven link (a far-away joiner: 100-300 ms uneven): the allowance grows to cover
+        // most of it, so sets are played at the joiner's pace, not late and two at a time (0.9.4: capped at 80 ms)
+        {
+            InputBuffer buf = new InputBuffer();
+            List<byte[]> sets = new ArrayList<byte[]>(); List<Integer> times = new ArrayList<Integer>();
+            List<byte[]> arrivals = new ArrayList<byte[]>(); List<Long> arriveAt = new ArrayList<Long>();
+            Random jr = new Random(9);
+            for (int i = 1; i <= 300; i++) { // a set every 33 ms, 150 ms one way, up to 250 ms more
+                InputState is = new InputState(); is.seq = i; is.mouseX = i;
+                sets.add(0, is.encode()); times.add(0, 1000 + i * 33);
+                while (sets.size() > InputBuffer.COPIES + 1) { sets.remove(sets.size() - 1); times.remove(times.size() - 1); }
+                arrivals.add(InputBuffer.bundle(sets, times)); arriveAt.add(5000L + i * 33 + 150 + (long) (jr.nextDouble() * jr.nextDouble() * 250));
+            }
+            InputState into = new InputState();
+            int doubles = 0, late = 0;
+            for (long now = 5000; now < 15500; now += 16) {
+                for (int i = 0; i < arrivals.size(); i++) if (arriveAt.get(i) > now - 16 && arriveAt.get(i) <= now) buf.arrive(arrivals.get(i), now);
+                int before = buf.played, sk = buf.skipped;
+                buf.playOut(now, into);
+                if (now > 8000 && buf.skipped > sk) doubles += buf.skipped - sk;
+                if (now > 8000 && buf.played > before) late++;
+            }
+            check("steady controls, very uneven link: the allowance grows past 80 ms (" + buf.delayMs + " ms) and few sets are doubled up once settled (" + doubles + ")",
+                    buf.delayMs > 80 && buf.delayMs <= InputBuffer.MAX_DELAY_MS && doubles <= 5);
         }
 
         // steady controls: a steady link with one datagram in twenty very late keeps a small delay, and a link that

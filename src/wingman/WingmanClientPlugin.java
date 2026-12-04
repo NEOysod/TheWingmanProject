@@ -107,6 +107,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         int sysUses, sysUseCounted = -1, sysBurstCounted = -1, sysJumpCounted = -1; // its system's uses seen; the last one not to be judged by, or already credited
         float shieldRate;           // how fast the host's shield on it was turning (degrees/s, from its last two updates)
         float anglesAt = -100f;     // the host time of the turret angles held
+        float anglesClock = -100f;  // our battle time when they arrived (they were true then, the link's delay taken out)
         float setX, setY, setVx, setVy, setAt = -100f; // where and how fast we left it last frame (see Motion.shoved)
         boolean blinking;       // the host's teleporter system on this ship is running (its look is drawn here: see teleportLook)
         /** Whether the host's ship was overloaded in the update before, once one has been seen (a new overload is heard). */
@@ -637,7 +638,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + (lateN > 0 ? "; updates arrived on average " + Math.round(1000f * lateSum / lateN) + " ms later than the promptest ones" : "")
                         + (roundTrip >= 0f ? "; round trip " + Math.round(roundTrip * 1000f) + " ms" : "")
                         + "; point defense pointed at its own target " + aimsUsed + " gun-frames, by the host's angle " + aimsDeclined
-                        + controlChanges());
+                        + controlChanges() + ownBrief() + "; " + ClientLink.get().describeUdp());
                 aimsUsed = 0;
                 aimsDeclined = 0;
                 lateSum = 0f;
@@ -673,7 +674,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
                     + " ms later than the promptest ones (over " + lateN + " updates)");
             if (bufferedFrames > 0) Dbg.info(WingmanClientPlugin.class, "Wingman jitter buffer: other ships shown " + Math.round(1000f * bufferClock.delay)
-                    + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived");
+                    + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived"
+                    + (bufferClock.queued() >= 0.15f ? "; updates now come " + Math.round(1000f * bufferClock.queued()) + " ms later than at their promptest this battle (waiting in a queue on the way, most likely: the road carries less than is sent)" : ""));
             bufferedFrames = 0; bufferedBetween = 0;
             lateSum = 0f; lateN = 0; reconChecks = 0; reconMisses = 0;
             ownErrSum = 0f; ownErrN = 0; ownWorst = 0f; ownSnaps = 0;
@@ -1032,18 +1034,21 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /**
      * The host's turret angles for a ship have arrived (made at host time hostTime): how fast each was turning
      * since the last ones, so it is carried on between updates as a shield is. The same list again (nothing new):
-     * standing still.
+     * the host resends a turret only once it has turned 1.4° from what it last sent (see WingmanHostPlugin.TURRET_STEP),
+     * so each goes on turning as it was, up to that far (until Dec 4: stood still until the next change, which
+     * looked fine only while the host resent at 0.09°, a turret in nearly every update).
      */
-    private void noteTurrets(Puppet pp, short[] now, float hostTime) {
+    private void noteTurrets(Puppet pp, short[] now, float hostTime, float arrived) {
         try {
             short[] was = pp.angles;
+            if (was == now && pp.turretRate != null) return; // nothing new: carried on as it was
             float dt = hostTime - pp.anglesAt;
             if (pp.turretRate == null || pp.turretRate.length != now.length) pp.turretRate = new float[now.length];
             boolean usable = was != null && was != now && was.length == now.length && dt > 0.001f && dt < 0.5f;
             for (int i = 0; i < now.length; i++) {
                 pp.turretRate[i] = usable ? Math.max(-720f, Math.min(720f, shortestTurn(Snapshot.unpackTurret(was[i]), Snapshot.unpackTurret(now[i])) / dt)) : 0f;
             }
-            if (was != now) pp.anglesAt = hostTime;
+            if (was != now) { pp.anglesAt = hostTime; pp.anglesClock = arrived; }
         } catch (Throwable th) {
             pp.turretRate = null;
         }
@@ -2097,6 +2102,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 gapMin = Float.MAX_VALUE;
                 for (int gi = 0; gi < gapCount; gi++) if (gaps[gi] < gapMin) gapMin = gaps[gi];
                 float late = Math.max(0f, Math.min(0.1f, gap - gapMin));
+                lateEma += (Math.max(0f, Math.min(0.5f, gap - gapMin)) - lateEma) * 0.05f;
                 lateSum += late;
                 lateN++;
                 lastLate = late;
@@ -2137,7 +2143,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     pp.track.push(snap.hostTime, st.x, st.y, st.vx, st.vy, clampAcc(st.ax, st.vx, st.vy), clampAcc(st.ay, st.vx, st.vy),
                             st.facing, st.angVel, st.angAcc);
                     if (st.weaponAngles != null) {
-                        noteTurrets(pp, st.weaponAngles, snap.hostTime);
+                        noteTurrets(pp, st.weaponAngles, snap.hostTime, now);
                         pp.angles = st.weaponAngles;
                     }
                     if (st.shots != null) {
@@ -5120,6 +5126,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private final float[] gaps = new float[8];
     private int gapNext, gapCount, lateN;
     private float gapMin, lateSum;
+    /** How late updates arrive lately, on average (s, uncapped up to half a second): the link's unevenness (see Motion.Knocks.hold). */
+    private float lateEma;
     private int bufferLogs;
     /** The jitter buffer's clock (see Smoother.Delay); fed every update, advanced every frame. */
     private final Smoother.Delay bufferClock = new Smoother.Delay();
@@ -5274,7 +5282,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         }
         // Around a jump (ours or the host's still to come) the positions can't be compared: held still meanwhile.
         float ex = t.x - x, ey = t.y - y;
-        boolean comparable = ownJumps.comparable(when, clock, roundTrip, (float) Math.sqrt(ex * ex + ey * ey));
+        boolean comparable = !ownChecks() || ownJumps.comparable(when, clock, roundTrip, (float) Math.sqrt(ex * ex + ey * ey));
         reconX = comparable ? ex : 0f;
         reconY = comparable ? ey : 0f;
         reconVx = t.vx - vx; reconVy = t.vy - vy;
@@ -5361,7 +5369,28 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
     /** How far the ship in our hands is from the real one on the host: for the log. */
     private float ownWorst, ownErrSum;
-    private int ownErrN, ownSnaps;
+    private int ownErrN, ownSnaps, ownFrames, ownEasedFrames, briefKnocks;
+
+    /** The checks added to the ship in our hands after 0.9.4-beta are on (see WingmanConfig.ownShipChecks). */
+    private boolean ownChecks() { return cfg == null || cfg.ownShipChecks; }
+
+    /**
+     * As in 0.9.4-beta (with ownShipChecks off): in a burst only while a system or phase cloak runs on either side
+     * and the ship really is going faster than it normally can.
+     */
+    private static boolean ownBurst(ShipAPI ship, Snapshot.ShipState t) {
+        try {
+            ShipSystemAPI sys = ship.getSystem(), cloak = ship.getPhaseCloak();
+            boolean here = sys != null && sys.isActive() || cloak != null && cloak.isActive();
+            boolean there = t.system >= 1 && t.system <= 3 || t.cloak >= 1 && t.cloak <= 3;
+            if (!here && !there) return false;
+            float top = ship.getMutableStats().getMaxSpeed().getBaseValue();
+            float v = (float) Math.sqrt(ship.getVelocity().x * ship.getVelocity().x + ship.getVelocity().y * ship.getVelocity().y), hv = (float) Math.sqrt(t.vx * t.vx + t.vy * t.vy);
+            return Math.max(v, hv) > top * 1.25f + 20f;
+        } catch (Throwable th) {
+            return false;
+        }
+    }
 
     private static float shortestTurn(float from, float to) {
         float d = (to - from) % 360f;
@@ -5444,20 +5473,28 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // between the two ships' timing is tens of units apart: pulling on that mid-burst feels like rubber.
             // So the gap is left alone then unless it is large, and closed smoothly once the burst is over.
             if (pp.jumped) { pp.jumped = false; ownJumps.hostJumped(clock); } // the real ship jumped (its system, or a script)
-            boolean bursting = ownFast(pp, ship, t) || ownJumps.within(clock, 0.3f);
+            boolean checks = ownChecks();
+            boolean bursting = checks ? ownFast(pp, ship, t) || ownJumps.within(clock, 0.3f) : ownBurst(ship, t);
             if (bursting) ownBurstUntil = clock + 0.4f;
             boolean easing = bursting || clock < ownBurstUntil;
+            ownFrames++;
+            if (easing) ownEasedFrames++;
             if (reconcile(pp, t)) {
                 // Knocked on the host but not here (a mod's pull or blast, UAF's Lion's Roar; a collision that went
                 // differently): taken up at once, so our ship flies as the real one does from now on, a round trip
                 // late, instead of being drawn after it slowly; and one here the host didn't have is taken back.
-                if (reconVelFresh) {
+                if (reconVelFresh && checks) {
                     reconVelFresh = false;
                     boolean ownSystem = ownSystemMoving(ship, t) || clock < ownSystemUntil;
                     if (ownSystem) ownSystemUntil = Math.max(ownSystemUntil, clock + 0.5f);
                     boolean busy = ownSystem || t.cloak != 0 || ship.isPhased() || ownJumps.within(clock, 0.5f);
-                    if (ownHostKnocks.check(reconVx, reconVy, engineAcc(ship), busy)) {
+                    // Plain (seen sharply in the host's figures, or ours knocked here a moment ago): from the second
+                    // comparison. Otherwise it must last as long as late controls could explain (see Motion.Knocks).
+                    boolean plain = pp.motion.surging(clock) || clock - ownKnockAt < Math.max(0f, roundTrip) + 0.5f;
+                    float hold = plain ? 0f : wingman.net.Motion.Knocks.hold(lateEma);
+                    if (ownHostKnocks.check(reconVx, reconVy, engineAcc(ship), busy, clock, hold)) {
                         vel.set(vel.x + ownHostKnocks.dx, vel.y + ownHostKnocks.dy);
+                        briefKnocks++;
                         for (int i = 0; i < 256; i++) { pastVx[i] += ownHostKnocks.dx; pastVy[i] += ownHostKnocks.dy; }
                     }
                 }
@@ -5468,7 +5505,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 if (easing) slack = Math.max(slack, 40f + hostSpeed * 0.15f);
                 // Just after a jump on either side, a large difference means one of the two jumped and the other
                 // didn't (or not as far): put right at once, which looks like part of the jump, rather than slid.
-                boolean jumpGap = err <= 700f && ownJumps.recent(clock) && err > Math.max(120f, slack * 2f);
+                boolean jumpGap = checks && err <= 700f && ownJumps.recent(clock) && err > Math.max(120f, slack * 2f);
                 if (err > 700f || jumpGap) {
                     loc.set(loc.x + dx, loc.y + dy);
                     vel.set(t.vx, t.vy);
@@ -5676,13 +5713,16 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         }
         short[] angles = pp.angles;
         float[] rates = pp.turretRate;
-        float turretAhead = Math.min(age, 0.06f); // carried on at the rate it was turning, for a little more than an update
+        // carried on at the rate it was turning since its angles arrived, by at most what the host lets one drift (1.4°)
+        float turretSince = Math.max(0f, Math.min(0.5f, clock - pp.anglesClock));
+        final float turretDrift = 360f * WingmanHostPlugin.TURRET_STEP / 65536f;
         float hull = ship.getFacing();
         for (int i = 0; i < pp.weapons.length; i++) {
             WeaponAPI w = pp.weapons[i];
             if (w == null || (inHand != null && inHand.contains(w))) continue;
             if (angles != null && i < angles.length) {
-                float angle = hull + Snapshot.unpackTurret(angles[i]) + (rates != null && i < rates.length ? rates[i] * turretAhead : 0f);
+                float ahead = rates != null && i < rates.length ? Math.max(-turretDrift, Math.min(turretDrift, rates[i] * turretSince)) : 0f;
+                float angle = hull + Snapshot.unpackTurret(angles[i]) + ahead;
                 w.setCurrAngle(pdAims.isEmpty() ? angle : aimAt(pp, i, w, angle));
             }
             boolean firing = i < 64 && ((t.firing >>> i) & 1L) != 0;
@@ -6093,6 +6133,20 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     /** "; controls changed: accelerate 120, shield/phase 4000, ..." (the most first), and the counts reset. */
+    /**
+     * For the short traffic line (no debug logging): how close the ship in our hands kept to the real one, and how
+     * often the checks after 0.9.4-beta stepped in, so a far-away player's ordinary log tells whether it was pulled about.
+     */
+    private String ownBrief() {
+        if (Dbg.on || ownErrN == 0) return "";
+        String r = "; own ship " + Math.round(ownErrSum / ownErrN) + " units from the host's on average (at most " + Math.round(ownWorst)
+                + "), left alone after a knock or burst " + Math.round(100f * ownEasedFrames / Math.max(1, ownFrames)) + "% of the time, its speed put to the host's "
+                + briefKnocks + " times, put straight " + ownSnaps + " times (" + jumpSnaps + " after a jump), knock and jump checks "
+                + (ownChecks() ? "on" : "off") + ", the link's lateness " + Math.round(lateEma * 1000f) + " ms";
+        ownErrSum = 0f; ownErrN = 0; ownWorst = 0f; ownSnaps = 0; ownFrames = 0; ownEasedFrames = 0; briefKnocks = 0; jumpSnaps = 0;
+        return r;
+    }
+
     private String controlChanges() {
         String[] other = { "weapon group", "target", "autofire", "system uses", "drone orders", "fire taps", "mods' keys" };
         java.util.List<int[]> l = new java.util.ArrayList<int[]>();

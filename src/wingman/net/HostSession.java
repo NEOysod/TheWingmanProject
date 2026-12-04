@@ -107,10 +107,15 @@ public final class HostSession {
         public final LinkWatch watch = new LinkWatch();
         /** The player has seen our answer come back by UDP. */
         boolean udpReady;
+        /** Its game reads compressed updates by UDP (said in its UDP_READY). */
+        volatile boolean udpZip;
         /** Updates go to this player by UDP right now, and it sends its controls the same way. */
         public boolean udp;
         long udpOffAt, lastUpdateAt;
         public int udpFallbacks, keysSent, updatesByUdp, updatesByTcp;
+        /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
+        long udpKeyAt;
+        int udpKeyTick = -1, udpKeysHeld, udpStalls;
 
         /** Called from the UDP thread: the player has read this update. */
         /** Updates this player has said it read, by number (slot = tick mod 64; -1 = none): it holds each of them. */
@@ -276,6 +281,15 @@ public final class HostSession {
     private HostSession(int port) throws IOException {
         this.port = port;
         this.server = Transport.listen(port);
+        acceptFrom(server, "Wingman-accept");
+        // Joiners who can reach this PC by UDP alone (a tunnel such as playit.gg's free tier): the same door, on the
+        // UDP port of the same number (see ReliableUdp).
+        Udp.Host u = udp();
+        if (u != null) acceptFrom(u.streams, "Wingman-accept-udp");
+    }
+
+    /** Lets connections in from one listener, on a thread of its own. */
+    private void acceptFrom(final RawIO.Listener server, String name) {
         Thread t = new Thread(new Runnable() {
             public void run() {
                 while (!server.isClosed()) {
@@ -293,7 +307,7 @@ public final class HostSession {
                     }
                 }
             }
-        }, "Wingman-accept");
+        }, name);
         t.setDaemon(true);
         t.start();
     }
@@ -397,6 +411,44 @@ public final class HostSession {
         }
     }
 
+    /**
+     * This host's join code (see JoinCode): its IPv6 address and the public IPv4 address and port its router shows,
+     * once a STUN server has answered (a second or two after hosting starts). Null while there is nothing to put
+     * in one (no IPv6, no answer yet, or UDP off).
+     */
+    public String joinCode() {
+        Udp.Host u = udpHost;
+        if (u == null) return null;
+        long now = System.currentTimeMillis();
+        if (now - ownV6At > 30000) { ownV6 = JoinCode.ownV6(); ownV6At = now; } // (a temporary address changes now and then)
+        JoinCode c = new JoinCode();
+        c.v6 = ownV6;
+        c.port = port;
+        byte[] m = u.streams.stun.mapped;
+        if (m != null) { c.v4 = new byte[] { m[0], m[1], m[2], m[3] }; c.v4port = (m[4] & 0xFF) << 8 | (m[5] & 0xFF); }
+        if (c.v6 == null && !u.streams.stun.done()) return null; // a moment: the IPv4 part is on its way
+        return c.empty() ? null : c.encode();
+    }
+    private volatile byte[] ownV6;
+    private volatile long ownV6At = -60000;
+
+    /**
+     * A joiner's code pasted in: send to that joiner for a few minutes, so this PC's router lets it in (see JoinCode).
+     * Returns null if all is well, otherwise what is wrong with it.
+     */
+    public String letIn(String text) {
+        JoinCode c = JoinCode.decode(text);
+        if (c == null) return JoinCode.looksLikeCode(text) ? "That code is mistyped or cut off. Ask for it again." : "That isn't a join code.";
+        if (!c.joiner) return "That is a host's code (yours, maybe). Paste the code your friend's game shows.";
+        Udp.Host u = udpHost;
+        if (u == null) return "UDP is off or not open on this PC, so codes can't be used.";
+        u.streams.punch(c.places(), 180000);
+        return null;
+    }
+
+    /** True while this host is sending to some joiner's code (waiting for them to come in). */
+    public boolean lettingIn() { Udp.Host u = udpHost; return u != null && u.streams.punching(); }
+
     private Udp.Host udpHost;
     private boolean udpTried;
     /** Why UDP is not in use, for the log; empty if it is. */
@@ -433,10 +485,26 @@ public final class HostSession {
     /** How updates are reaching each player, for the log. */
     public String describeUpdates() {
         StringBuilder sb = new StringBuilder();
+        Udp.Host u = udpHost;
+        String zipNote = "";
+        if (u != null && u.zipIn > 0) {
+            zipNote = " (UDP updates compressed to " + Math.round(100.0 * u.zipOutBytes / u.zipIn) + "% of their size)";
+            u.zipIn = 0; u.zipOutBytes = 0;
+        }
+        String sending = u == null ? null : u.describeSending();
+        if (sending != null) sb.append(sending);
         for (Player p : players) {
             sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": ").append(p.udp ? "UDP" : p.udpReady ? "TCP (UDP works but is resting)" : "TCP")
               .append(", ").append(p.updatesByUdp).append(" by UDP, ").append(p.updatesByTcp).append(" by TCP, ").append(p.keysSent)
               .append(" in full, fell back ").append(p.udpFallbacks).append(" times");
+            if (p.udp && !p.udpZip) sb.append(" (uncompressed: its Wingman is older)");
+            String st = p.conn.describeStream();
+            if (st != null) {
+                sb.append("; connected by UDP alone: ").append(st);
+                if (p.udpStalls > 0) sb.append(", ").append(p.udpStalls).append(" times no word back for 3 s (ridden out, not fallen back)");
+                if (p.udpKeysHeld > 0) sb.append(", ").append(p.udpKeysHeld).append(" updates held while one in full was on its way");
+                p.udpStalls = 0; p.udpKeysHeld = 0;
+            }
             if (p.watch.chokes > 0) {
                 sb.append("; link filled up (round trip up to ").append(p.watch.worstMs).append(" ms, usually ").append(p.watch.usualMs)
                   .append(" ms): updates limited ").append(p.watch.chokes).append(" times").append(p.watch.bloated ? ", still filling" : "");
@@ -456,7 +524,8 @@ public final class HostSession {
             p.updatesByUdp = 0; p.updatesByTcp = 0; p.keysSent = 0;
         }
         if (!udpProblem.isEmpty()) sb.append(" [").append(udpProblem).append("]");
-        return sb.toString();
+        String described = sb.toString();
+        return described == null ? null : described + zipNote;
     }
 
     /** Handle handshakes, inputs and disconnects. Returns lines worth showing to the host. */
@@ -594,7 +663,7 @@ public final class HostSession {
             while ((p = pl.conn.poll()) != null) {
                 try {
                     if (p.type == Msg.INPUT) pl.input.decodeIfNewer(p.data);
-                    else if (p.type == Msg.UDP_READY) pl.udpReady = true;
+                    else if (p.type == Msg.UDP_READY) { pl.udpReady = true; pl.udpZip = p.data != null && p.data.length > 0 && (p.data[0] & 1) != 0; }
                     else if (p.type == Msg.SYNC_REQ) { pl.needsSync = true; pl.radarWatch = false; } // (in a battle: no radar until they look again)
                     else if (p.type == Msg.NEED_KEY) pl.needKey = true;
                     else if (p.type == Msg.READY) {
@@ -785,7 +854,13 @@ public final class HostSession {
             if (now - p.lastUpdateAt > 500) p.ackAt = now;
             p.lastUpdateAt = now;
             boolean wantUdp = Conn.udp && udpHost != null && p.udpReady && p.udpAddress != null;
-            if (p.udp && (!wantUdp || now - p.ackAt > 3000)) {
+            if (p.udp && wantUdp && p.conn.udpOnly() && now - p.ackAt > 3000) {
+                // Connected by UDP alone: the "TCP road" is the same road (a stream over UDP), so falling back to it
+                // only queues 30 updates a second behind its retransmissions, the round trip climbing to seconds.
+                // Stay on UDP: updates keep coming once datagrams get through again (in full if need be, below).
+                p.ackAt = now;
+                p.udpStalls++;
+            } else if (p.udp && (!wantUdp || now - p.ackAt > 3000)) {
                 p.udp = false;
                 p.udpOffAt = now;
                 p.udpFallbacks++;
@@ -810,6 +885,23 @@ public final class HostSession {
             boolean key = enc.lastKey;
             if (g.size() > 1) sharedSends += g.size() - 1;
             for (Player p : g) {
+                boolean sameRoad = p.udp && p.conn.udpOnly();
+                if (key && sameRoad) {
+                    // In full, connected by UDP alone: by UDP too, not by the stream (where it would hold up
+                    // everything behind it for seconds: a big battle's update in full is tens of KB). One may be
+                    // lost, so another goes if none has been acknowledged within a round trip or so; meanwhile
+                    // nothing is sent to this player (what could they build it on?).
+                    long wait = keyWait(p.conn.rttMs());
+                    if (now - p.udpKeyAt < wait && p.ackTick < p.udpKeyTick) { p.udpKeysHeld++; continue; }
+                    udpHost.update(p, s.tick, data);
+                    p.udpKeyAt = now;
+                    p.udpKeyTick = s.tick;
+                    p.needKey = false;
+                    p.keysSent++;
+                    p.sinceKey = 0;
+                    p.updatesByUdp++;
+                    continue;
+                }
                 if (key || !p.udp) {
                     // In full, or on the TCP road: by TCP. It will arrive, so the next one can be built on it at once.
                     if (p.conn.sendDroppable(Msg.SNAPSHOT_D, data)) {
@@ -927,6 +1019,9 @@ public final class HostSession {
     }
 
     /** True if this player is packed for alone: sharing is off, or their updates may be cut down (see Budget). */
+    /** How long to wait for an update in full sent by UDP to be acknowledged before sending another (ms). */
+    static long keyWait(int rttMs) { return rttMs < 0 ? 1000 : Math.max(400, Math.min(2000, rttMs + 250)); }
+
     static boolean alone(Player p, boolean shareAll) { return !shareAll || p.budget.limited(); }
 
     /** Give a player a packer (taking an update in full on it now): what it has read so far no longer counts. */

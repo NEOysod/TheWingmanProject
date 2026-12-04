@@ -97,12 +97,16 @@ final class Settings {
                 "On: everything sent is compressed, if the other side can read it. Used from the next time you connect."));
         ITEMS.add(new Item(3, "useUdp", "Updates and controls by UDP", BOTH, false, YES_NO,
                 "On: a lost packet costs one update, not a freeze. Falls back to TCP by itself where UDP can't get through. Needed on both; used from the next time you connect."));
+        ITEMS.add(new Item(3, "connectUdpOnly", "Connect by UDP only (playit.gg)", JOINER, true, YES_NO,
+                "On: connect to the host by UDP alone, without trying TCP first. For a host behind a tunnel that passes only UDP (playit.gg's free tier). Off, UDP alone is still tried when TCP can't reach the host."));
         ITEMS.add(new Item(3, "bandwidthLimit", "Bandwidth limit per joiner (KB/s)", HOST, true, new String[] { "off", "24", "32", "48", "64", "96", "128" },
                 "When a big battle needs more than this, what matters most to each joiner (near their ship, ships before fighters before missiles, anything firing) goes first; the rest a moment later."));
         ITEMS.add(new Item(3, "trimUnseen", "Send unseen enemies less often", HOST, false, YES_NO,
                 "On: enemies nobody on your side can see are reported about once a second. Saves bandwidth, but they jump when they come into view."));
         ITEMS.add(new Item(3, "predictOwnShip", "My ship answers my controls at once", JOINER, true, YES_NO,
                 "On: your ship moves straight away and is quietly kept in step with the host. Off: it waits for the host's answer."));
+        ITEMS.add(new Item(3, "ownShipChecks", "My ship: knock and jump checks", JOINER, true, YES_NO,
+                "On: your ship takes up knocks and jumps that happened only on the host, and is left alone a moment after one. Off: kept in step as in 0.9.4-beta; try it if your ship is pulled to and fro on a far-away link."));
         ITEMS.add(new Item(3, "hideLatency", "My flux and ammo answer at once", JOINER, true, YES_NO,
                 "On: your ship's flux bar and ammo change the moment you fire, raise shields or vent, and are kept in step with the host. Off: they show the host's figures, a moment late."));
         ITEMS.add(new Item(3, "smoothCorrections", "Smooth corrections", JOINER, true, YES_NO,

@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.List;
 
+import com.fs.starfarer.api.Global;
 import com.fs.starfarer.title.TitleScreenState;
 import com.fs.state.AppDriver;
 import com.fs.state.AppState;
@@ -54,6 +55,30 @@ final class TitleLauncher {
         return true;
     }
 
+    /**
+     * The join mission's high score set to the most there is, so the game never has a new one to announce: its
+     * "Congratulations! New high score" window, which came up on the title screen after a join battle that ended by
+     * the results screen, and kept the Codex from opening while it stood unseen under the lobby. The score of a
+     * stand-in mission means nothing. The store's names are scrambled; if they differ, nothing is changed (the
+     * title screen then still stands aside for the window, see TitleMenu.gameBusy).
+     */
+    private static void noHighScore(String missionId) {
+        try {
+            ClassLoader cl = TitleScreenState.class.getClassLoader();
+            Class<?> holder = Class.forName("com.fs.starfarer.title.Object.A.Object", false, cl);
+            Class<?> store = Class.forName("com.fs.starfarer.title.Object.A.A", false, cl);
+            MethodHandles.Lookup l = MethodHandles.publicLookup();
+            Object scores = l.findStatic(holder, "super", MethodType.methodType(store)).invoke();
+            MethodHandle get = l.findVirtual(store, "o00000", MethodType.methodType(int.class, String.class));
+            MethodHandle set = l.findVirtual(store, "o00000", MethodType.methodType(void.class, String.class, int.class));
+            // 100%: a mission's score is its share of the enemy beaten, so none is ever higher (and the missions
+            // list, if it shows this one, reads a plain 100%).
+            if (scores != null && (Integer) get.invoke(scores, missionId) < 100) set.invoke(scores, missionId, 100);
+        } catch (Throwable t) {
+            Global.getLogger(TitleLauncher.class).info("Wingman: the join mission's high score could not be set aside (" + t + "); the game may announce one after a battle");
+        }
+    }
+
     /** Returns null if the mission is now starting, otherwise why it could not be started. */
     static String start(String missionId) {
         AppState state = AppDriver.getInstance().getCurrentState();
@@ -84,6 +109,7 @@ final class TitleLauncher {
                 if (!missionId.equals((String) id.invoke(spec))) continue;
                 // Preparing the mission runs its definition script (which asks the host about its battlefield);
                 // accepting it makes the title screen switch to the battle on its next frame.
+                noHighScore(missionId);
                 accept.invoke(state, make.invoke(spec));
                 launched = true;
                 return null;

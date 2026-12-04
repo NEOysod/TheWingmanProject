@@ -53,7 +53,7 @@ final class CampaignLobby implements EveryFrameScript {
                 if (!cfg.hostEnabled || !cfg.campaignLobby || openFailed) return;
                 try {
                     s = Hosting.open(cfg);
-                    if (!opened) say("Co-op: friends can connect now, see your fleet and pick their ships (port " + cfg.port + ").");
+                    if (!opened) say("Co-op: friends can connect now, see your fleet and pick their ships (port " + cfg.port + "). No virtual LAN? COPY JOIN CODE in the CO-OP panel, top right.");
                     opened = true;
                 } catch (Throwable t) {
                     openFailed = true; // asked again next load

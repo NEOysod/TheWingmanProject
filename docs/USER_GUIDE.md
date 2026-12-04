@@ -47,7 +47,12 @@ and in a campaign friends can connect as soon as you load your save, while you a
 1. **Let friends reach you.** They need to reach your PC on port **24816**. Pick one:
    - the same home network,
    - a virtual LAN such as Radmin VPN, Tailscale, ZeroTier or Hamachi,
-   - a port forward on your router (TCP and UDP 24816).
+   - a port forward on your router (TCP and UDP 24816),
+   - a tunnel such as **playit.gg**: its free tier passes UDP only, and that is enough. Make a UDP tunnel to
+     local port 24816 and give friends the address and port playit shows (for example `name.at.ply.gg:12345`).
+     Joiners type it as it is; when TCP can't get through, Wingman connects by UDP alone by itself,
+   - or nothing at all: a **join code** (COPY JOIN CODE in the CO-OP panel on the map while hosting), see
+     "By join code" under Connecting.
 2. **Give them your address.** Open the CO-OP panel on the title screen; your addresses are listed there.
    For Radmin, it is the one starting with 26. They are not shown during a battle unless you switch on
    "Show my addresses in battle", so they don't end up on a stream or a screenshot.
@@ -119,7 +124,7 @@ and in a campaign friends can connect as soon as you load your save, while you a
 
 1. On the title screen, click **CO-OP** in the top right corner.
 2. Type the **host's address** and **your name**, plus the **password** if the host set one. Tab moves
-   between boxes, Ctrl+V pastes. Press **Enter**.
+   between boxes, Ctrl+V pastes (or click PASTE ADDRESS; CLEAR ADDRESS empties the box). Press **Enter**.
    - It connects at once, so a wrong address, a wrong password or a mod mismatch shows up here.
    - What you typed is remembered for next time.
 3. **The lobby.** Once you are connected, the **CO-OP LOBBY** fills the screen (the game's menu steps aside):
@@ -245,6 +250,7 @@ start **Wingman: Join Game** instead. It does the same thing.
 | CO-OP panel | Esc during the countdown | Don't join this battle |
 | CO-OP panel | Tab / Up / Down | Next or previous box |
 | CO-OP panel | Ctrl+V | Paste |
+| CO-OP panel | F8 / F7 | Paste the address in place of what is there / clear the address |
 | CO-OP panel | Delete | Clear the box |
 | CO-OP panel | F1 | How-to pages |
 | CO-OP panel | F2 | Mod compatibility report |
@@ -337,6 +343,7 @@ with any Ctrl, Shift or Alt. **Delete** puts it back. A key used twice is pointe
 | Updates and controls by UDP | on | A lost packet costs one update instead of a freeze. Falls back by itself if blocked. |
 | Send unseen enemies less often | on | Enemies nobody on your side can see are reported about once a second. |
 | My ship answers my controls at once | on | Off: your ship waits for the host's answer before moving. |
+| My ship: knock and jump checks | on | Joiner: your ship takes up knocks and jumps that happened only on the host. Off: kept in step as in 0.9.4-beta; try it if your ship is pulled to and fro on a far-away link. |
 | My flux and ammo answer at once | on | Joiner: your flux bar and ammo change the moment you fire, raise shields or vent, kept in step with the host. |
 | Smooth corrections | on | Joiner: other ships follow the host's exactly and each correction fades out over a few frames. Off: the older way. |
 | Jitter buffer (uneven connection) | off | Joiner: other ships are shown a moment in the past (at most a quarter second), so late updates make no difference. Try it if ships stutter. |
@@ -388,6 +395,26 @@ needed.
 **Over the internet without a virtual LAN** the host forwards TCP and UDP 24816 on their router to their PC
 and gives friends their public address. Set a password.
 
+**By join code, with no virtual LAN, tunnel or port forward.** While you host, the CO-OP panel on the map (top
+right) has COPY JOIN CODE: it copies a code like `WM3xK9...` (about 35 letters and digits) holding your IPv6 address and the public IPv4
+address and port your router shows (asked of a public STUN server). Friends paste it (Ctrl+V) where the host
+address goes and press CONNECT.
+- If your router lets them straight in (many do for IPv6), that's it.
+- If not, after a few seconds their game shows **their own code** with COPY MY CODE. They send it to you; you
+  copy it and click **LET IN BY CODE**. Both games then send to each other at once, each router takes the other's
+  datagrams for answers, and they are in within seconds ("hole punching"). Their game waits up to 3 minutes for you.
+- Works best when both of you have IPv6 (check at test-ipv6.com). Without it, it depends on both routers: it
+  fails behind an ISP that shares one public IPv4 address between many customers (common on mobile). Then use a
+  virtual LAN or playit.gg as before.
+- The connection then runs by UDP alone, updates and controls on the same socket.
+
+**Through playit.gg (or any tunnel that passes only UDP)** the host makes a UDP tunnel to local port 24816 and
+gives friends the tunnel's address with its port. Nothing else is set on the host: it answers both kinds of
+connection. Joiners type the address with the port; when TCP can't reach the host (after up to 5 seconds),
+the connection is made by UDP alone, which carries everything TCP would. "Connect by UDP only (playit.gg)" in
+the joiner's settings skips the TCP try. The joiner's form then says "connected by UDP only". Set a password:
+anyone with the tunnel address can reach the port.
+
 **Is UDP being used?** With the detailed log on, the joiner's log says "UDP in use" and the host's log
 lists, per player, how many updates went by UDP and by TCP.
 
@@ -408,8 +435,8 @@ Work down this list; stop when it is good enough.
 5. **Other ships stutter or twitch on an uneven connection?** On the joiner, turn on "Jitter buffer". Other ships
    are then a moment (at most a quarter second) behind, but move evenly.
 6. **A joiner's ship ignores quick taps or lurches?** On the host, turn on "Steady controls".
-7. **Your own ship rubber-bands on a very bad connection?** On the joiner, try turning off "My ship
-   answers my controls at once".
+7. **Your own ship is pulled to and fro on a far-away link?** On the joiner, try turning off "My ship: knock and
+   jump checks" first, then (if it still does) "My ship answers my controls at once".
 
 All of these can be changed during a battle with Ctrl+Shift+O.
 

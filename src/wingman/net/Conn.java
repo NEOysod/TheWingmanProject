@@ -56,6 +56,30 @@ public final class Conn {
         return new Conn(Transport.connect(address, port));
     }
 
+    /** Connect to a host by UDP alone (see ReliableUdp), for tunnels that pass nothing else. Blocks. */
+    public static Conn openUdp(String address, int port) throws IOException {
+        if (!Udp.available()) throw new IOException("the game does not allow UDP sockets");
+        return new Conn(ReliableUdp.connect(address, port));
+    }
+
+    /** True if this connection runs on UDP alone. */
+    /** On a connection by UDP alone, how its stream is faring (see ReliableUdp.Stream.describe); else null. */
+    public String describeStream() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).describe() : null; }
+
+    public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
+
+    /** For tests: the connection by UDP alone this runs on, or null. */
+    public Object udpStreamForTest() { return udpStream(); }
+
+    /** The connection by UDP alone this runs on, or null. */
+    ReliableUdp.Stream udpStream() { return io instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) io : null; }
+
+    /**
+     * Runs on UDP alone: its datagrams are counted on the wire where they go out and come in (with their heads and
+     * any sent again), so not here as well. (Until Dec 4 counted twice: a joiner's log showed twice the real traffic.)
+     */
+    private final boolean datagrams;
+
     Conn(RawIO rawIo) { this(rawIo, MAX_FRAME, 0); }
 
     /**
@@ -64,6 +88,7 @@ public final class Conn {
      */
     Conn(RawIO rawIo, int maxFrameBytes, int maxMessagesPerSecond) {
         this.io = rawIo;
+        this.datagrams = rawIo instanceof ReliableUdp.Stream;
         this.maxFrame = maxFrameBytes;
         this.maxPerSecond = maxMessagesPerSecond;
 
@@ -199,14 +224,14 @@ public final class Conn {
                 if (inflater == null) {
                     n = io.read(rbuf, 0, rbuf.length);
                     if (n < 0) throw new IOException("closed");
-                    NetStats.wireIn(n);
+                    if (!datagrams) NetStats.wireIn(n);
                 } else {
                     n = 0;
                     while (n == 0) {
                         if (inflater.needsInput()) {
                             int c = io.read(zin, 0, zin.length);
                             if (c < 0) throw new IOException("closed");
-                            NetStats.wireIn(c);
+                            if (!datagrams) NetStats.wireIn(c);
                             inflater.input(zin, c);
                         }
                         n = inflater.output(rbuf);
@@ -257,12 +282,12 @@ public final class Conn {
 
     private void emit(byte[] b, int len) throws IOException {
         if (len <= 0) return;
-        if (deflater == null) { io.write(b, 0, len); NetStats.wireOut(len); return; }
+        if (deflater == null) { io.write(b, 0, len); if (!datagrams) NetStats.wireOut(len); return; }
         deflater.input(b, len);
         int n;
         do {
             n = deflater.output(zout);
-            if (n > 0) { io.write(zout, 0, n); NetStats.wireOut(n); }
+            if (n > 0) { io.write(zout, 0, n); if (!datagrams) NetStats.wireOut(n); }
         } while (n == zout.length);
     }
 
@@ -358,7 +383,8 @@ public final class Conn {
         long now = System.currentTimeMillis();
         Packet head = outbox.peek();
         long stuck = writeStartedAt;
-        if ((head != null && now - head.at > BACKED_UP_MS) || (stuck != 0 && now - stuck > BACKED_UP_MS) || outbox.size() > 5000) {
+        if ((head != null && now - head.at > BACKED_UP_MS) || (stuck != 0 && now - stuck > BACKED_UP_MS) || outbox.size() > 5000
+                || (datagrams && ((ReliableUdp.Stream) io).waitingMs(now) > BACKED_UP_MS)) {
             NetStats.skipped();
             return false;
         }
