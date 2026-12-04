@@ -253,6 +253,11 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 join();
                 if (launchFailed) open = true;
             }
+            if (state != lastState && lastState == ClientLink.State.CONNECTING) { // how connecting went, step by step (no addresses)
+                String trail = link.takeTrail();
+                Global.getLogger(WingmanTitlePlugin.class).info("Wingman title screen: connecting " + (state == ClientLink.State.CONNECTED ? "succeeded (" + link.how + ")"
+                        : "ended: " + wingman.net.Redact.scrub(link.getError())) + (trail.isEmpty() ? "" : "; tried: " + trail));
+            }
             if (state != lastState && state == ClientLink.State.FAILED && lastState == ClientLink.State.CONNECTED && !rejoining && connectedRaw != null
                     && link.refused == null && (cfg == null ? WingmanConfig.load() : cfg).autoRejoin) { // dropped: try to get back in by ourselves
                 rejoining = true;

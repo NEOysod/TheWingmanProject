@@ -204,6 +204,7 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
         } else if (p[0].equals("copycode")) {
             HostSession s = HostSession.active();
             String code = s == null ? null : s.joinCode();
+            Global.getLogger(CampaignPlayerList.class).info("Wingman: COPY JOIN CODE: " + (code == null ? "no code yet (no IPv6 here, no STUN answer yet)" : wingman.net.JoinCode.kinds(code)));
             if (code == null) codeNote("No code yet: this PC has no IPv6 and no STUN server has answered (yet).", Panel.WARN);
             else {
                 String where = Clip.copy(code);
@@ -213,6 +214,7 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
             HostSession s = HostSession.active();
             String text = Clip.paste();
             String why = s == null ? "Not hosting." : text.isEmpty() ? "Copy your friend's code first (they press COPY MY CODE), then click here." : s.letIn(text);
+            Global.getLogger(CampaignPlayerList.class).info("Wingman: LET IN BY CODE: " + (text.isEmpty() ? "clipboard empty" : wingman.net.JoinCode.kinds(text)) + (why == null ? "; sending to it for 3 minutes" : "; " + why));
             if (why == null) codeNote("Letting your friend in: they connect within seconds (this keeps trying for 3 minutes).", Panel.GOOD);
             else codeNote(why, Panel.WARN);
         }
