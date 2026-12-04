@@ -109,6 +109,8 @@ public final class HostSession {
         public boolean udp;
         long udpOffAt, lastUpdateAt;
         public int udpFallbacks, keysSent, updatesByUdp, updatesByTcp;
+        /** Sizes this player's updates by UDP to what the road to them carries. */
+        public final Pacer pacer = new Pacer();
         /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
         long udpKeyAt;
         int udpKeyTick = -1, udpKeysHeld, udpStalls;
@@ -506,9 +508,11 @@ public final class HostSession {
                   .append(" ms): updates limited ").append(p.watch.chokes).append(" times").append(p.watch.bloated ? ", still filling" : "");
                 p.watch.chokes = 0; p.watch.worstMs = 0;
             }
-            if (p.budget.limited()) {
-                sb.append("; limit ").append(p.budget.limit() / 1024).append(" KB/s").append(Budget.bytesPerSecond > 0 ? "" : " (own, link backed up)").append(": ").append(p.budget.cut).append(" updates cut down, ")
-                  .append(p.budget.leftOut).append(" states left out");
+            String paced = p.pacer.describe();
+            if (paced != null) sb.append("; ").append(paced);
+            if (p.budget.limited() || p.budget.cut > 0) {
+                sb.append("; ").append(Budget.bytesPerSecond > 0 ? "limit " + p.budget.limit() / 1024 + " KB/s (host setting)" : "while paced").append(": ").append(p.budget.cut).append(" updates had what mattered least to this player wait, ")
+                  .append(p.budget.leftOut).append(" states waited in all");
                 p.budget.cut = 0; p.budget.leftOut = 0;
             }
             if (steadyControls) {
@@ -863,6 +867,14 @@ public final class HostSession {
                 p.udp = true; // (after a fall back: only once its datagrams are getting through again)
                 p.ackAt = now;
                 p.conn.send(Msg.UDP_MODE, new byte[] { 1 });
+            }
+            if (p.udp) {
+                // sized to what the road to them carries, by the joiner's reports (see Pacer); none while nothing queues
+                p.pacer.step(now, p.budget.need(), p.conn.rttMs());
+                p.budget.autoLimit = p.pacer.limit;
+            } else if (p.pacer.limit > 0) {
+                p.pacer.limit = 0;
+                p.budget.autoLimit = 0;
             }
             going.add(p);
         }

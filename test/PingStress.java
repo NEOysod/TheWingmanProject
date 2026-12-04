@@ -83,7 +83,7 @@ public class PingStress {
         SnapshotCodec.Decoder wd = new SnapshotCodec.Decoder();
         long start = System.currentTimeMillis(), nextFrame = start, nextPrint = start + 1000, nextChat = start;
         int tick = cs.tick, got = 0, byConn = 0; long gotBytes = 0;
-        int worst = 0;
+        int worst = 0, settledWorst = 0, settledSecs = 0, fewSecs = 0, pacedSecs = 0;
         while (System.currentTimeMillis() - start < secs * 1000L) {
             long now = System.currentTimeMillis();
             if (now >= nextFrame) {
@@ -109,15 +109,26 @@ public class PingStress {
                 nextPrint += 1000;
                 if (keyEvery > 0 && ((now - start) / 1000) % keyEvery == 0) lc.send(Msg.NEED_KEY, Msg.EMPTY);
                 int r = link.rttMs(); worst = Math.max(worst, r);
+                if (now - start >= 12000) { settledWorst = Math.max(settledWorst, r); settledSecs++; if (got < 24) fewSecs++; for (HostSession.Player p : host.getPlayers()) if (p.pacer.limit > 0) pacedSecs++; }
                 System.out.println(String.format("%3ds" + (controlling ? " [by UDP " + link.controlsByUdp() + ", steady " + link.steady + "]" : "") + " rtt %5d  updates %3d/s (%4.0f KB/s) by conn %d  down: passed %d dropped %d maxQ %d ms  up: dropped %d  | %s",
                         (now - start) / 1000, r, got, gotBytes / 1024.0, byConn, down.passed, down.dropped, down.maxWait, up.dropped, lc.describeStream()));
-                for (HostSession.Player p : host.getPlayers()) System.out.println("      host end: " + p.conn.describeStream());
+                for (HostSession.Player p : host.getPlayers()) System.out.println("      host end: limit " + p.pacer.limit / 1024 + " KB/s, queued " + p.pacer.queuedMs + " ms, arriving " + p.pacer.arriving / 1024 + " KB/s, need " + (int) (p.budget.need() / 1024) + " KB/s, keys " + p.keysSent + " | " + p.conn.describeStream());
                 got = 0; gotBytes = 0; byConn = 0; down.maxWait = 0;
             }
             Thread.sleep(1);
         }
         for (HostSession.Player p : host.getPlayers()) System.out.println("host end: " + p.conn.describeStream());
         System.out.println("worst rtt " + worst + "  host: " + host.describeUpdates());
+        String check = System.getProperty("check", "");
+        if (!check.isEmpty()) {
+            // narrow: once settled (after 12 s) the round trip stays within 600 ms of the road's own (2 x oneWay), and
+            // nearly every second still brings 24+ updates; ample: never paced, the round trip the road's own
+            boolean ok = check.equals("narrow") ? settledWorst < 2 * oneWay + 600 && fewSecs <= settledSecs / 10 && pacedSecs > 0
+                    : settledWorst < 2 * oneWay + 100 && pacedSecs == 0 && fewSecs == 0;
+            System.out.println("PACE " + check + ": settled worst round trip " + settledWorst + " ms, " + fewSecs + " of " + settledSecs
+                    + " seconds under 24 updates, paced " + pacedSecs + " s: " + (ok ? "PASSED" : "FAILED"));
+            System.exit(ok ? 0 : 1);
+        }
         System.exit(0);
     }
 }

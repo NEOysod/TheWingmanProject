@@ -421,7 +421,11 @@ Work down this list; stop when it is good enough.
    player would. Two copies of the game on one PC is heavier than real play.
 2. **Wi-Fi or a long route?** Leave "Updates and controls by UDP" on. If the host's log shows it fell back
    to TCP, open UDP 24816 on the host's firewall.
-3. **Host's upload is limited?** On the host, lower "Updates per second" from 30 to 20. (Raising it above 30
+3. **Host's upload is limited?** Usually nothing to do: when a battle sends a joiner more than the road to
+   them carries, the host notices updates queuing on the way (the joiner reports it four times a second) and
+   holds that joiner's updates to what the road carries, the ships and missiles nearest them going first and the
+   rest a moment later. The round trip stays near the road's own instead of climbing to seconds. The host's
+   traffic line says "paced to N KB/s" while it does. If it still struggles, lower "Updates per second" from 30 to 20. (Raising it above 30
    costs bandwidth and is not smoother over an uneven connection.)
 4. **Still too much?** On the host, set "Bandwidth limit per joiner" to what the upload can carry per friend
    (say 32), or turn off "Send everything, every update".
