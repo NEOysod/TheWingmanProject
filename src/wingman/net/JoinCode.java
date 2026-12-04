@@ -26,10 +26,12 @@ import java.util.List;
  * connection then runs by UDP alone (ReliableUdp), on the very sockets the holes were opened for. A router that
  * lets in what it is sent (many do for IPv6) needs no second code at all.
  *
- * Text form: "WM" then the bytes in Crockford's base32 (no I, L, O, U; case doesn't matter; I/L read as 1 and O as
- * 0), in groups of five with dashes. Bytes: kind (high 4 bits: version 1; bit 0: IPv6 in it, bit 1: IPv4 in it,
- * bit 2: a joiner's code), the port (2), the IPv6 address (16), the IPv4 address (4) and its port (2), then a
- * check (2) that catches a mistyped or cut-off code.
+ * Text form: "WM" then the bytes in base58 (letters and digits, case matters, without 0, O, I and l, which are
+ * easily mixed up; no punctuation, so a chat app leaves it alone): about 35 characters. Bytes: kind (bits 5-7:
+ * version 2; bit 0: IPv6 in it, bit 1: IPv4 in it, bit 2: a joiner's code, bit 3: a port of its own follows (else
+ * 24816), bit 4: an IPv4 port of its own follows (else the same port)), the port (2, if so), the IPv6 address (16),
+ * the IPv4 address (4) and its port (2, if so), then a check (2) that catches a mistyped or cut-off code.
+ * (Version 1, the first test build's: base32 in dashed groups of five, every port written out: about 55.)
  */
 public final class JoinCode {
     public byte[] v6;       // 16 bytes, or null
@@ -38,8 +40,8 @@ public final class JoinCode {
     public int v4port;      // the port the router shows for it
     public boolean joiner;  // a joiner's code (for the host to paste), not a host's
 
-    static final int VERSION = 1;
-    private static final String ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    static final int VERSION = 2, USUAL_PORT = 24816;
+    private static final String ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
     /** Where to send to reach this PC: IPv6 first, then IPv4. */
     public List<InetSocketAddress> places() {
@@ -52,56 +54,55 @@ public final class JoinCode {
     public boolean empty() { return v6 == null && v4 == null; }
 
     public String encode() {
-        int n = 1 + 2 + (v6 != null ? 16 : 0) + (v4 != null ? 6 : 0) + 2;
+        boolean ownPort = port != USUAL_PORT, ownV4Port = v4 != null && v4port != port;
+        int n = 1 + (ownPort ? 2 : 0) + (v6 != null ? 16 : 0) + (v4 != null ? 4 : 0) + (ownV4Port ? 2 : 0) + 2;
         byte[] b = new byte[n];
         int at = 0;
-        b[at++] = (byte) ((VERSION << 4) | (v6 != null ? 1 : 0) | (v4 != null ? 2 : 0) | (joiner ? 4 : 0));
-        b[at++] = (byte) (port >>> 8); b[at++] = (byte) port;
+        b[at++] = (byte) ((VERSION << 5) | (v6 != null ? 1 : 0) | (v4 != null ? 2 : 0) | (joiner ? 4 : 0) | (ownPort ? 8 : 0) | (ownV4Port ? 16 : 0));
+        if (ownPort) { b[at++] = (byte) (port >>> 8); b[at++] = (byte) port; }
         if (v6 != null) { System.arraycopy(v6, 0, b, at, 16); at += 16; }
-        if (v4 != null) { System.arraycopy(v4, 0, b, at, 4); at += 4; b[at++] = (byte) (v4port >>> 8); b[at++] = (byte) v4port; }
+        if (v4 != null) { System.arraycopy(v4, 0, b, at, 4); at += 4; }
+        if (ownV4Port) { b[at++] = (byte) (v4port >>> 8); b[at++] = (byte) v4port; }
         int c = crc16(b, at);
         b[at++] = (byte) (c >>> 8); b[at++] = (byte) c;
-        String s = base32(b);
-        StringBuilder out = new StringBuilder("WM");
-        for (int i = 0; i < s.length(); i += 5) out.append('-').append(s, i, Math.min(s.length(), i + 5));
-        return out.toString();
+        return "WM" + base58(b);
     }
 
     /** True if the text is meant as a code (it may still be mistyped: decode says). */
     public static boolean looksLikeCode(String s) {
-        String t = s == null ? "" : s.trim().toUpperCase();
-        return t.startsWith("WM-") || (t.startsWith("WM") && t.length() > 20 && t.indexOf('.') < 0 && t.indexOf(':') < 0);
+        String t = s == null ? "" : s.trim();
+        return t.length() >= 14 && (t.startsWith("WM") || t.startsWith("wm")) && t.indexOf('.') < 0 && t.indexOf(':') < 0;
     }
 
     /** The code in the text, or null if it isn't one or doesn't check out. */
     public static JoinCode decode(String text) {
         if (!looksLikeCode(text)) return null;
-        String t = text.trim().toUpperCase().substring(2);
+        String t = text.trim().substring(2);
         StringBuilder clean = new StringBuilder();
         for (int i = 0; i < t.length(); i++) {
             char ch = t.charAt(i);
-            if (ch == '-' || ch == ' ') continue;
-            if (ch == 'I' || ch == 'L') ch = '1';
-            if (ch == 'O') ch = '0';
+            if (ch == '-' || ch == ' ') continue; // (spaces a chat app may have put in)
             if (ALPHABET.indexOf(ch) < 0) return null;
             clean.append(ch);
         }
-        byte[] b = unbase32(clean.toString());
+        byte[] b = unbase58(clean.toString());
         if (b == null || b.length < 5) return null;
         int kind = b[0] & 0xFF;
-        if ((kind >>> 4) != VERSION) return null;
-        boolean has6 = (kind & 1) != 0, has4 = (kind & 2) != 0;
-        int need = 1 + 2 + (has6 ? 16 : 0) + (has4 ? 6 : 0) + 2;
-        if (b.length < need) return null;
+        if ((kind >>> 5) != VERSION) return null;
+        boolean has6 = (kind & 1) != 0, has4 = (kind & 2) != 0, ownPort = (kind & 8) != 0, ownV4Port = (kind & 16) != 0;
+        int need = 1 + (ownPort ? 2 : 0) + (has6 ? 16 : 0) + (has4 ? 4 : 0) + (ownV4Port ? 2 : 0) + 2;
+        if (b.length != need || (ownV4Port && !has4)) return null;
         int c = crc16(b, need - 2);
         if (((b[need - 2] & 0xFF) << 8 | (b[need - 1] & 0xFF)) != c) return null;
         JoinCode j = new JoinCode();
         j.joiner = (kind & 4) != 0;
         int at = 1;
-        j.port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); at += 2;
+        j.port = USUAL_PORT;
+        if (ownPort) { j.port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); at += 2; }
         if (has6) { j.v6 = new byte[16]; System.arraycopy(b, at, j.v6, 0, 16); at += 16; }
-        if (has4) { j.v4 = new byte[4]; System.arraycopy(b, at, j.v4, 0, 4); at += 4; j.v4port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); }
-        if (j.empty() || j.port <= 0 && j.v4 == null) return null;
+        if (has4) { j.v4 = new byte[4]; System.arraycopy(b, at, j.v4, 0, 4); at += 4; j.v4port = j.port; }
+        if (ownV4Port) { j.v4port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); }
+        if (j.empty() || (j.v6 != null && j.port <= 0)) return null;
         return j;
     }
 
@@ -240,30 +241,29 @@ public final class JoinCode {
 
     // ---- text ----
 
-    static String base32(byte[] b) {
+    /** Bytes as base58 (the first byte is never 0: the kind holds the version). */
+    static String base58(byte[] b) {
+        java.math.BigInteger v = new java.math.BigInteger(1, b), base = java.math.BigInteger.valueOf(58);
         StringBuilder s = new StringBuilder();
-        int buf = 0, bits = 0;
-        for (byte x : b) {
-            buf = (buf << 8) | (x & 0xFF);
-            bits += 8;
-            while (bits >= 5) { s.append(ALPHABET.charAt((buf >>> (bits - 5)) & 31)); bits -= 5; }
+        while (v.signum() > 0) {
+            java.math.BigInteger[] qr = v.divideAndRemainder(base);
+            s.append(ALPHABET.charAt(qr[1].intValue()));
+            v = qr[0];
         }
-        if (bits > 0) s.append(ALPHABET.charAt((buf << (5 - bits)) & 31));
-        return s.toString();
+        return s.reverse().toString();
     }
 
-    static byte[] unbase32(String s) {
-        int n = s.length() * 5 / 8;
-        byte[] out = new byte[n];
-        int buf = 0, bits = 0, at = 0;
+    static byte[] unbase58(String s) {
+        if (s.isEmpty()) return null;
+        java.math.BigInteger v = java.math.BigInteger.ZERO, base = java.math.BigInteger.valueOf(58);
         for (int i = 0; i < s.length(); i++) {
-            int v = ALPHABET.indexOf(s.charAt(i));
-            if (v < 0) return null;
-            buf = (buf << 5) | v;
-            bits += 5;
-            if (bits >= 8) { if (at < n) out[at++] = (byte) (buf >>> (bits - 8)); bits -= 8; }
+            int d = ALPHABET.indexOf(s.charAt(i));
+            if (d < 0) return null;
+            v = v.multiply(base).add(java.math.BigInteger.valueOf(d));
         }
-        return out;
+        byte[] b = v.toByteArray();
+        if (b.length > 1 && b[0] == 0) b = java.util.Arrays.copyOfRange(b, 1, b.length); // (the sign byte)
+        return b;
     }
 
     static int crc16(byte[] b, int len) {

@@ -82,7 +82,7 @@ final class JoinForm {
         d.field("Password", (password.length() == 0 && field != 2 ? "only if the host set one" : dots.toString()) + (field == 2 ? cursor : ""), field == 2, true);
         if (busy) d.callout(wingman.net.JoinCode.looksLikeCode(address.toString()) ? "Connecting by the host's join code ..." : "Connecting to " + address + " ...", Panel.GOOD);
         else if (!status.isEmpty()) d.callout(status, statusColor);
-        else d.line("The address your host reads out (for Radmin it starts with 26), or the host's join code (WM-...). Ctrl+V pastes. Add :port only if the host changed it.", Panel.DIM);
+        else d.line("The address your host reads out (for Radmin it starts with 26), or the host's join code (WM...). Ctrl+V pastes. Add :port only if the host changed it.", Panel.DIM);
     }
 
     /**

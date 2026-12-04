@@ -388,7 +388,7 @@ needed.
 and gives friends their public address. Set a password.
 
 **By join code, with no virtual LAN, tunnel or port forward.** While you host, the CO-OP panel on the map (top
-right) has COPY JOIN CODE: it copies a code like `WM-4G1PS-...` holding your IPv6 address and the public IPv4
+right) has COPY JOIN CODE: it copies a code like `WM3xK9...` (about 35 letters and digits) holding your IPv6 address and the public IPv4
 address and port your router shows (asked of a public STUN server). Friends paste it (Ctrl+V) where the host
 address goes and press CONNECT.
 - If your router lets them straight in (many do for IPv6), that's it.

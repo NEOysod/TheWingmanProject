@@ -87,10 +87,16 @@ public class UdpStreamTest {
         String text = c.encode();
         JoinCode d = JoinCode.decode(text);
         check("a host's code reads back the same (" + text.length() + " characters, fits the 64 of the address box)", d != null && !d.joiner && Arrays.equals(d.v6, c.v6) && d.port == 24816
-                && Arrays.equals(d.v4, c.v4) && d.v4port == 50123 && text.length() <= 64);
-        check("typed in lower case, with I, L and O for 1 and 0: still read", JoinCode.decode(text.toLowerCase().replace('1', 'l').replace('0', 'o')) != null);
+                && Arrays.equals(d.v4, c.v4) && d.v4port == 50123 && text.length() <= 40);
+        check("a host's code on the usual port, its router keeping the port: short (" + text.length() + " characters)", text.length() <= 36);
+        c.v4port = 24816;
+        check("(" + c.encode() + ")", JoinCode.decode(c.encode()) != null && JoinCode.decode(c.encode()).v4port == 24816);
+        c.v4port = 50123;
+        check("spaces a chat app puts in are ignored", JoinCode.decode(text.substring(0, 12) + " " + text.substring(12)) != null);
         String typo = text.substring(0, 10) + (text.charAt(10) == 'A' ? 'B' : 'A') + text.substring(11);
+        String swapped = text.substring(0, 8) + text.charAt(9) + text.charAt(8) + text.substring(10);
         check("one character wrong: caught, not misread", JoinCode.decode(typo) == null);
+        check("two characters swapped: caught", text.charAt(8) == text.charAt(9) || JoinCode.decode(swapped) == null);
         check("cut short: caught", JoinCode.decode(text.substring(0, text.length() - 4)) == null);
         JoinCode only6 = new JoinCode(); only6.v6 = c.v6; only6.port = 24816; only6.joiner = true;
         JoinCode r = JoinCode.decode(only6.encode());
