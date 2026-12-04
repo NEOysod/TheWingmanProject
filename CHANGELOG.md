@@ -2,7 +2,7 @@
 
 ## Next (on the test branch)
 
-Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
+Protocol 67: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
 - **A link whose delay swings (it fills up, then drains) no longer leaves the battle jumping to and fro.**
   - **Battle speed:** a joiner runs its copy at the host's pace. That pace was judged from when updates arrived, so
@@ -29,6 +29,12 @@ Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
 - **What hull mods and skills really do.** Hovering a hull mod (fitted, in the add list, or on the lobby's ship card) or an officer's skill (on the ship card, or a level-up card) now shows, under its description, what it changes on that ship: each number before and after, green for better and red for worse, worked out by the game on a copy of the ship with its officer. Hull mods also show their S-mod effect as the game words it, and what building them in would add; skills show their effects per level and what elite adds. What only acts in battle, and the host's fleet-wide skills, can't be seen this way; the pop-up says so.
 - **Hull mod icons on the ship card.** The lobby's ship card shows the ship's hull mods as icons (S-mods framed in gold, d-mods in red) instead of a list of names.
 - **Updates by UDP are compressed too** (each on its own; by TCP they always were, with the connection). In a big battle about 13% smaller on the benchmark, more where many states repeat. Only to joiners whose Wingman reads them (they say so when UDP opens); the host's traffic line notes how much smaller they came out.
+- **Position updates trimmed back toward 0.9.4-beta's size.**
+  - Turret angles, shield facing and missile headings go on the wire in 256ths of a turn again (one byte), as in 0.9.4-beta. Protocols 64-66 sent 65536ths (two or three bytes each) although the host only resends after 1.4° anyway. Turrets still resend after 1.4° (0.9.4-beta: 2.8°).
+  - Shields resend after turning 3° and missiles after 4°, as in 0.9.4-beta (were 2° and 3°).
+  - "Send unseen enemies less often" is on by default again, as in 0.9.4-beta. With it off, a big battle's unseen fleet went out in every update.
+  - Benchmark (40 ships, 80 fighters, 200 missiles): 54.9 KB/s compressed, down from 63.6. With turrets at 0.9.4-beta's 2.8° it would be 51.3.
+- **UDP-only connections now behave like TCP.** The connection's send buffer is 64 KB, like a Windows TCP socket's (was 96 KB). Its window still shrinks when the round trip climbs, but never below the same floor as after a loss. Before, it could shrink to 4 segments, and the UDP side road filling the queue kept it there: hits, orders and pings had a few KB/s between them and waited seconds.
 - **Connections by UDP alone: big updates no longer clog the connection, and the host never sends stale updates.** Behind the 10-second round trip in a stress test (limit off, 145 KB/s arriving steadily):
   - Updates in full (when a joiner asks for one, or every so often) went on the reliable connection, which on a UDP-only link is the same road with retransmissions on top: a big battle's update in full is tens of KB, and the round trip's own pings, hits and orders waited behind it. So did every update after 3 s without word back (the "fall back to TCP"), 30 a second. Now, connected by UDP alone, updates in full go by the UDP side road too (another goes if none is acknowledged within a round trip or so), and there is no falling back: a silence is ridden out on UDP.
   - The host's UDP socket sent everything in arrival order from one queue of up to 4000 datagrams (seconds' worth if the upload fills). Now the connections' own datagrams go first, and a piece of an update that waited more than 0.25 s to leave the host's PC is not sent (a newer update is already behind it).

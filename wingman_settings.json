@@ -61,7 +61,7 @@
     # not on anyone's radar) are only reported to joiners about once a second instead of constantly, and in
     # full again the moment they come into view. Saves bandwidth in big battles. An enemy that is firing or
     # being hit is always reported. false: everything is reported all the time.
-    "trimUnseen": false,
+    "trimUnseen": true,
 
     # Join password. Empty: anyone who can reach this PC on the port below can join.
     # Set one if you host on a shared virtual LAN (a public Radmin or Hamachi network, for example).

@@ -1748,8 +1748,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             float fstep = st.exact ? 0.5f : st.fluxStep;
             boolean fluxMoved = last != null && (Math.abs(st.flux - last.flux) >= fstep || Math.abs(st.hardFlux - last.hardFlux) >= fstep
                     || (st.flux <= 0f) != (last.flux <= 0f));
-            // a shield turned by 2° (0.9.4-beta: 3°; the test builds after it: 0.1°)
-            boolean shieldMoved = last != null && defense && shield != null && Math.abs(turn(last.shieldFacing, st.shieldFacing)) > 2f;
+            // a shield turned by 3° (as in 0.9.4-beta; the test builds after it: 0.1°, then 2°)
+            boolean shieldMoved = last != null && defense && shield != null && Math.abs(turn(last.shieldFacing, st.shieldFacing)) > 3f;
             int why = full || last == null ? 0 : flown.contains(id) ? 1 : aimed ? 2 : st.firing != 0L || last.fired ? 3
                     : hull != last.hull || cr != last.cr ? 4 : st.flags != last.flags || systems != last.systems ? 5 : tick - last.tick >= refresh ? 6
                     : strayed(last, st.x, st.y, st.facing, 1.5f, 1f) ? 7 : fluxMoved ? 8 : shieldMoved ? 9 : 10;
@@ -1761,8 +1761,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             sentWhy[why]++;
             if (last == null) { last = new Sent(); sentShips.put(id, last); }
             if (aimed || full) {
-                short[] copy = new short[n];
-                System.arraycopy(angles, 0, copy, 0, n);
+                short[] copy = new short[n]; // as the joiner will hold them (256ths of a turn), so 'aimed' measures from that
+                for (int i = 0; i < n; i++) copy[i] = wingman.net.SnapshotCodec.turretAsSent(angles[i]);
                 st.weaponAngles = copy; last.angles = copy; last.anglesTick = tick;
             }
             // The packer that works on changes compares angles itself, player by player (one of them may have
@@ -1816,7 +1816,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             boolean revealed = last != null && last.hidden && !hidden;
             // A rocket flying straight needs no updates at all; one that is steering gets them as it turns.
             if (!full && !cfg.sendEverything && !revealed && last != null && tick - last.tick < refresh * 2 && ms.flags == last.flags
-                    && !strayed(last, ms.x, ms.y, ms.facing, 3f, 3f) // heading: 3° (0.9.4-beta 4°, the test builds after it 0.5°)
+                    && !strayed(last, ms.x, ms.y, ms.facing, 3f, 4f) // heading: 4° (as 0.9.4-beta; the test builds after it 0.5°, then 3°)
                     // its flight clock normally just runs on; a script that winds it back or forward is news
                     && Math.abs(last.flight + (gameClock - last.time) - ms.flightTime) < 0.25f) continue;
             if (last == null) { last = new Sent(); sentMissiles.put(id, last); }

@@ -66,7 +66,7 @@ public class SyncBench {
     }
 
     static Random rnd;
-    static { if (TIGHT || Boolean.getBoolean("bench.tightHeadings")) SnapshotCodec.headingBands(16, 16); }
+    static { if (Integer.getInteger("bench.bands", 0) > 0) SnapshotCodec.headingBands(Integer.getInteger("bench.bands"), Integer.getInteger("bench.bands")); }
     /** Joiner carries copies on along their acceleration (accel=1), or in a straight line (accel=0). */
     static boolean useAcc;
     /** 0 carry (the plain mode), 1 smooth corrections, 2 smooth corrections + jitter buffer. */

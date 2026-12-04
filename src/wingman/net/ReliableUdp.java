@@ -49,7 +49,8 @@ public final class ReliableUdp {
     // (Was 512 KB: on a link that carried less than a big battle sent, that much waiting was ten seconds of
     // backlog, the round trip went to 10 s and everything sent by this connection came that late. Now it is little
     // more than a socket's send buffer, and position updates aren't queued behind a backlog at all: see waitingMs.)
-    static final int BUFFER = 96 * 1024;
+    // (96 KB in protocols 65-66; now 64 KB, a Windows TCP socket's send buffer, so both roads back up alike.)
+    static final int BUFFER = 64 * 1024;
     static final long OPEN_MS = 6000, IDLE_MS = 20000, KEEPALIVE_MS = 1000;
     static final int CWND_START = 16, CWND_MAX = 2048, CWND_MIN = 12, MAX_EARLY = 4096;
     static final long RTO_MIN = 200, RTO_MAX = 1500;
@@ -286,14 +287,16 @@ public final class ReliableUdp {
             else { rttvar = 0.75 * rttvar + 0.25 * Math.abs(srtt - r); srtt = 0.875 * srtt + 0.125 * r; }
             if (minRtt < 0 || r <= minRtt || now - minRttAt > 10000) { minRtt = r; minRttAt = now; }
             // Filling a queue on the way (a router's, a VPN's), not the road: the round trip climbs while nothing is
-            // lost yet, and waiting for a loss to back off (as TCP does) means seconds of backlog first: the 10 s
-            // round trips of a stress test. So the window shrinks a little each round trip while the round trip
-            // stands well over the road's own, and grows again (as ever) once it is back.
+            // lost yet, and waiting for a loss to back off (as TCP does) means seconds of backlog first. So the window
+            // shrinks a little each round trip while the round trip stands well over the road's own, and grows again
+            // (as ever) once it is back. Never below CWND_MIN, as after a loss: in protocols 65-66 it went down to 4,
+            // and the UDP side road (which shares the road and fills any queue on it) kept it there, the connection
+            // starved to a few KB/s and its pings, hits and orders waiting seconds behind each other.
             if (r > minRtt + Math.max(80, minRtt * 0.5) && now - queueCutAt > Math.max(100, (long) srtt)) {
                 queueCutAt = now;
                 queueCuts++;
-                cwnd = Math.max(4, cwnd * 0.85); // (lower than after a loss: a narrow road needs a small window to stay unqueued)
-                ssthresh = Math.max(4, (int) cwnd);
+                cwnd = Math.max(CWND_MIN, cwnd * 0.85);
+                ssthresh = Math.max(CWND_MIN, (int) cwnd);
             }
         }
 

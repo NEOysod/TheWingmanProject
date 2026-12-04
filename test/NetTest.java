@@ -82,6 +82,14 @@ public class NetTest {
      * Extra ones are allowed: something the host no longer has is carried on for a moment, and the joiner,
      * which has removed it already, passes over it.
      */
+    /** Turret angles as the joiner holds them: to the nearest 256th of a turn (protocol 67, as 0.9.4-beta). */
+    static short[] asSent(short[] a) {
+        if (a == null) return null;
+        short[] q = new short[a.length];
+        for (int i = 0; i < a.length; i++) q[i] = SnapshotCodec.turretAsSent(a[i]);
+        return q;
+    }
+
     static boolean alike(Snapshot cs, Snapshot g) {
         if (g.tick != cs.tick || g.ships.size() < cs.ships.size() || g.missiles.size() < cs.missiles.size() || g.hostTime != cs.hostTime) return false;
         Map<Integer, Snapshot.ShipState> gs = new HashMap<Integer, Snapshot.ShipState>();
@@ -92,9 +100,9 @@ public class NetTest {
             float fluxBand = x.exact ? 0.51f : x.fluxStep + 0.6f;
             boolean ok = Math.abs(x.x - y.x) <= 0.54f && Math.abs(x.y - y.y) <= 0.54f && turnApart(x.facing, y.facing) < 0.1f
                     && Math.abs(x.flux - y.flux) <= fluxBand && (x.flux > 0f) == (y.flux > 0f)
-                    && (x.firing | y.firing) == y.firing && Arrays.equals(x.weaponAngles, y.weaponAngles)
+                    && (x.firing | y.firing) == y.firing && Arrays.equals(asSent(x.weaponAngles), y.weaponAngles)
                     && x.flags == y.flags && x.system == y.system && x.cloak == y.cloak && Math.abs(x.hull - y.hull) < 0.0001f && Math.abs(x.vx - y.vx) < 0.57f
-                    && turnApart(x.shieldFacing, y.shieldFacing) < 0.1f && Math.abs(x.angVel - y.angVel) < 0.36f;
+                    && turnApart(x.shieldFacing, y.shieldFacing) < 2.2f && Math.abs(x.angVel - y.angVel) < 0.36f;
             if (ok && x.exact) ok = Math.abs(x.x - y.x) <= 0.032f;
             if (!ok && System.getProperty("why") != null) System.out.println("ship " + x.netId + " host x" + x.x + " y" + x.y + " f" + x.facing + " vx" + x.vx + " w" + x.angVel + " flux" + x.flux + " firing" + x.firing + " flags" + x.flags
                     + " | joiner x" + y.x + " y" + y.y + " f" + y.facing + " vx" + y.vx + " w" + y.angVel + " flux" + y.flux + " firing" + y.firing + " flags" + y.flags + " angles " + Arrays.equals(x.weaponAngles, y.weaponAngles));
