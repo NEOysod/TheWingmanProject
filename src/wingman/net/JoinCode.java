@@ -71,7 +71,9 @@ public final class JoinCode {
     /** True if the text is meant as a code (it may still be mistyped: decode says). */
     public static boolean looksLikeCode(String s) {
         String t = s == null ? "" : s.trim();
-        return t.length() >= 14 && (t.startsWith("WM") || t.startsWith("wm")) && t.indexOf('.') < 0 && t.indexOf(':') < 0;
+        // (The shortest code, IPv4 only on the usual port, is 12 long: "WM" and 10. Until Dec 4 this asked for 14, so
+        // such a code was taken for a host name.)
+        return t.length() >= 10 && (t.startsWith("WM") || t.startsWith("wm")) && t.indexOf('.') < 0 && t.indexOf(':') < 0;
     }
 
     /** The code in the text, or null if it isn't one or doesn't check out. */

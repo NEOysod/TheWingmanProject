@@ -101,6 +101,13 @@ public class UdpStreamTest {
         JoinCode only6 = new JoinCode(); only6.v6 = c.v6; only6.port = 24816; only6.joiner = true;
         JoinCode r = JoinCode.decode(only6.encode());
         check("a joiner's code with IPv6 alone reads back as a joiner's", r != null && r.joiner && r.v4 == null && r.places().size() == 1);
+        {   // the shortest code there is: IPv4 only, the usual port
+            JoinCode only4 = new JoinCode(); only4.v4 = new byte[] { (byte) 203, 0, 113, 7 }; only4.port = 24816; only4.v4port = 24816;
+            String shortest = only4.encode();
+            JoinCode back = JoinCode.decode(shortest);
+            check("the shortest code (IPv4 only, usual port: " + shortest.length() + " letters) is read as a code", JoinCode.looksLikeCode(shortest) && back != null
+                    && back.v4 != null && back.v4[3] == 7 && back.v4port == 24816 && back.v6 == null);
+        }
         check("an address is not taken for a code", JoinCode.decode("26.12.34.56:24816") == null && !JoinCode.looksLikeCode("[2001:db8::1]:24816") && !JoinCode.looksLikeCode("wmhost.example.com"));
         // a STUN answer as a server sends it (XOR-MAPPED-ADDRESS for 183.88.1.2:50123)
         byte[] tx = new byte[12];
