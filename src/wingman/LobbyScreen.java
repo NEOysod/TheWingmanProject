@@ -453,16 +453,20 @@ final class LobbyScreen {
     }
 
     /** Draw a sprite fitted into a square (bottom-left x, y), keeping its shape. */
-    static void icon(SpriteAPI s, float x, float y, float size) {
+    static void icon(SpriteAPI s, float x, float y, float size) { icon(s, x, y, size, 1f); }
+
+    /** The same, faded (alpha 0 to 1). */
+    static void icon(SpriteAPI s, float x, float y, float size, float alpha) {
         if (s == null) return;
         float w0 = s.getWidth(), h0 = s.getHeight();
         float k = Math.min(size / w0, size / h0);
         s.setSize(w0 * k, h0 * k);
         s.setAngle(0f);
-        s.setAlphaMult(1f);
+        s.setAlphaMult(alpha);
         s.setColor(Color.WHITE);
         s.renderAtCenter(x + size / 2f, y + size / 2f);
         s.setSize(w0, h0);
+        s.setAlphaMult(1f);
     }
 
     static void outline(float x, float y, float w, float h, Color c) {

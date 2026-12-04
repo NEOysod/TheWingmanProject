@@ -670,9 +670,12 @@ changes in the host's campaign until the host accepts a refit.
   module slots left out), each bay (built-in wings fixed), vents, capacitors, each hull mod (S-mods and permanent
   ones fixed), "Add a hull mod", the note; each with its picture (weapon turret sprite, else hardpoint; the wing's
   hull; the hull mod's icon). Right: for a slot or bay, a button for where the item taken out goes (cargo, storage,
-  or sold to a submarket that takes it), UNDO, source tabs (All, cargo, storage, each market) and cards of what
-  fits (`WeaponSlotAPI.weaponFits`) with picture, OP, source, count and price, two to a row, "leave it empty"
-  first, greyed when it can't be bought; for a hull mod, TAKE OFF / PUT BACK, BUILD IN (1 SP), UNDO; vents and
+  or sold to a submarket that takes it), UNDO, source tabs (All, cargo, storage, each market), the filters and
+  sort (`RefitFilter`, one for weapons and one for wings, kept for the session; Refit Filters' toggles, stat slider
+  and sort row, applied after the search, with what can be had before what is locked before what is only wished
+  for) and cards of what fits (`WeaponSlotAPI.weaponFits`) with picture (a weapon's under, base and barrel layered
+  on its pivot: `ShipPicture.weaponIcon`), OP, source, count and price, two to a row, "leave it empty"
+  first, greyed when it can't be bought; the search matches name, id, design type and source mod; for a hull mod, TAKE OFF / PUT BACK, BUILD IN (1 SP), UNDO; vents and
   capacitors, -5 - + +5; the note, a box to click and type in. Bottom: SEND TO HOST (green when it can go), START
   OVER, BACK, and the host's last answer. Clicks are read by the title plugin's drawing (press edge) and matched
   against what was drawn where; the mouse wheel over the tiles or the cards scrolls them. Keys still work (Up/Down

@@ -100,6 +100,15 @@ final class RefitScreen {
    private boolean compact, compactFolded;
    private boolean availableOnly = true;
    private int shownMax = 20;
+   /** Refit Filters' rows over the weapon and wing cards (RefitFilter): folded or not (folded at first on a short
+    *  screen), the stat slider's track as last drawn (x, width) and which end of it the mouse is dragging (1 low, 2 high). */
+   private boolean filtersFolded, filtersFoldSet;
+   private float[] sliderTrack;
+   private int sliderDrag;
+   /** A click on the filter rows: index F_TOGGLE + n a toggle, F_STAT + n a slider stat, F_SORT + n a sort, and the rest. */
+   private static final int H_FILTER = 11;
+   private static final int F_TOGGLE = 0, F_STAT = 100, F_SORT = 200, F_SLIDER = 300, F_FOLD = 301, F_RESET = 302;
+   private static final String SMALL = "graphics/fonts/orbitron12condensed.fnt";
    private static final int PAGE = 20;
    private List<RefitScreen.Option> cached;
    private String cachedFor = "";
@@ -599,7 +608,9 @@ final class RefitScreen {
             + "|"
             + this.req.addMods
             + "|"
-            + this.req.changes.size();
+            + this.req.changes.size()
+            + "|"
+            + (var1.kind == 0 || var1.kind == 1 ? RefitFilter.of(var1.kind == 1).signature() : "");
          if (this.cached == null || this.cachedData != this.data || !var4.equals(this.cachedFor)) {
             if (!var4.equals(this.cachedFor)) {
                this.shownMax = 20;
@@ -716,10 +727,14 @@ final class RefitScreen {
                }
             }
 
-            return var12;
-         } else {
-            return var4;
+            var4 = var12;
          }
+
+         if (var3 && (var1.kind == 0 || var1.kind == 1)) {
+            var4 = this.filterAndSort(var4, var1, var2);
+         }
+
+         return var4;
       }
    }
 
@@ -793,9 +808,23 @@ final class RefitScreen {
       var1.addAll(var14);
    }
 
+   /** Each item's design type and mod, for the search (worked out once). */
+   private static final Map<String, String> designs = new java.util.HashMap<String, String>();
+
+   private static String design(String key, boolean hullMod) {
+      String k = (hullMod ? "m|" : "") + key, d = designs.get(k);
+      if (d == null) {
+         if (designs.size() > 3000) designs.clear();
+         d = RefitFilter.designOf(key, hullMod).toLowerCase();
+         designs.put(k, d);
+      }
+      return d;
+   }
+
+   /** Every word searched for is in the item's name or id, or its design type or mod (as Refit Filters searches). */
    private boolean matches(RefitScreen.Option var1, RefitScreen.Row var2, FriendRefit.Names var3) {
       String var4 = (var1.name != null ? var1.name : (var2.kind == 5 ? var3.mod(var1.key) : var3.item(var1.key))) + " " + var1.key;
-      var4 = var4.toLowerCase();
+      var4 = var4.toLowerCase() + " " + design(var1.key, var2.kind == 5);
 
       for (String var8 : this.search.toLowerCase().trim().split("\\s+")) {
          if (!var4.contains(var8)) {
@@ -1401,6 +1430,9 @@ final class RefitScreen {
                   case H_GCELL:
                      this.moveToGroup(var5.id, var5.index);
                      return 0;
+                  case H_FILTER:
+                     this.filterClick(var6, var5.index, var1);
+                     return 0;
                   case H_GMODE: {
                      List<RefitData.Group> g = this.editGroups();
                      if (g != null) { g.get(var5.index).alternating = !g.get(var5.index).alternating; this.tidyGroups(); }
@@ -1607,10 +1639,22 @@ final class RefitScreen {
    static void iconBox(SpriteAPI var0, float var1, float var2, float var3, boolean var4) {
       LobbyScreen.fill(var1, var2, var3, var3, ICON_BACK);
       if (var0 != null) {
-         var0.setAlphaMult(var4 ? 0.4F : 1.0F);
-         LobbyScreen.icon(var0, var1 + 2.0F, var2 + 2.0F, var3 - 4.0F);
-         var0.setAlphaMult(1.0F);
+         LobbyScreen.icon(var0, var1 + 2.0F, var2 + 2.0F, var3 - 4.0F, var4 ? 0.4F : 1.0F);
       }
+   }
+
+   /**
+    * An item's picture in its box: a weapon ("w:" key) whole, base and barrel (ShipPicture.weaponIcon); a wing's
+    * craft or a hull mod's icon (hullMod: the key is the hull mod's id) as picture() gives it. Faded: at 40%.
+    */
+   static void itemBox(String key, boolean hullMod, float x, float y, float size, boolean faded) {
+      if (key != null && !hullMod && key.startsWith("w:")) {
+         LobbyScreen.fill(x, y, size, size, ICON_BACK);
+         try {
+            if (ShipPicture.weaponIcon(key.substring(2), x + 2.0F, y + 2.0F, size - 4.0F, faded ? 0.4F : 1.0F)) return;
+         } catch (Throwable t) { /* the plain picture then */ }
+      }
+      iconBox(picture(key, hullMod), x, y, size, faded);
    }
 
    private void ship(RefitPlan var1, Roster.Member var2, RefitScreen.Row var3, List<RefitScreen.Row> var4, float var5, float var6, float var7, float var8) {
@@ -2508,7 +2552,7 @@ final class RefitScreen {
       if (var1.kind != 0 && var1.kind != 1 && var1.kind != 4 && var1.kind != LOADOUT) {
          var27 = var4 + 10.0F;
       } else {
-         iconBox(picture(var11, var12), var4 + 4.0F, var5 + 4.0F, var23, var1.kind == 4 && this.req.removeMods.contains(var1.id));
+         itemBox(var11, var12, var4 + 4.0F, var5 + 4.0F, var23, var1.kind == 4 && this.req.removeMods.contains(var1.id));
          var27 = var4 + var23 + 12.0F;
       }
 
@@ -2781,11 +2825,17 @@ final class RefitScreen {
          var8 -= 32.0F;
       }
 
+      if (var1.kind == 0 || var1.kind == 1) {
+         var8 = this.filterBlock(RefitFilter.of(var1.kind == 1), var3, var8, var5) - 4.0F;
+      }
+
       List var39 = this.options(var1, var2, true);
       if (var39.isEmpty() || var39.size() == 1 && ((RefitScreen.Option)var39.get(0)).key == null && var1.kind != 5) {
          this.ui
             .text(
-               !this.search.trim().isEmpty()
+               (var1.kind == 0 || var1.kind == 1) && RefitFilter.of(var1.kind == 1).active() > 0
+                  ? "Nothing here passes the filters" + (this.search.trim().isEmpty() ? "" : " and the search") + ". RESET (above) shows everything again."
+                  : !this.search.trim().isEmpty()
                   ? "Nothing matches \"" + this.search.trim() + "\"."
                   : (
                      var1.kind == 5
@@ -2865,7 +2915,7 @@ final class RefitScreen {
 
          float var54 = Math.min(var42 - 10.0F, 52.0F);
          if (var21.key != null) {
-            iconBox(picture(var21.key, var1.kind == 5), var24 + 5.0F, var25 + (var42 - var54) / 2.0F, var54, !var21.usable);
+            itemBox(var21.key, var1.kind == 5, var24 + 5.0F, var25 + (var42 - var54) / 2.0F, var54, !var21.usable);
          }
 
          float var32 = var24 + (var21.key != null ? var54 + 12.0F : 10.0F);
@@ -2923,6 +2973,224 @@ final class RefitScreen {
                var5
             );
       }
+   }
+
+   /**
+    * Refit Filters' filters and sort on the list shown for a slot or bay ("leave it empty" stays first): what the host
+    * can take before what is locked, before what is only to be wished for (as the list always was); within each, a
+    * search's name matches before its design type or mod matches, then the sort row's order (by name: cheapest first
+    * among the same item from several places).
+    */
+   private List<RefitScreen.Option> filterAndSort(List<RefitScreen.Option> list, RefitScreen.Row row, final FriendRefit.Names names) {
+      final RefitFilter f = RefitFilter.of(row.kind == 1);
+      RefitScreen.Option empty = null;
+      List<RefitScreen.Option> out = new ArrayList<RefitScreen.Option>();
+      for (RefitScreen.Option o : list) {
+         if (o.key == null) empty = o;
+         else if (!f.hides(o.key)) out.add(o);
+      }
+      final boolean byName = f.sort == 0;
+      final Map<String, Float> value = new java.util.HashMap<String, Float>();
+      if (!byName) for (RefitScreen.Option o : out) if (!value.containsKey(o.key)) value.put(o.key, f.sortValue(o.key, this.data.opCosts));
+      final String[] words = this.search.trim().isEmpty() ? new String[0] : this.search.toLowerCase().trim().split("\\s+");
+      final Map<String, Boolean> byNameMatch = new java.util.HashMap<String, Boolean>();
+      if (words.length > 0) {
+         for (RefitScreen.Option o : out) {
+            String n = (optionName(o, names) + " " + o.key).toLowerCase();
+            boolean all = true;
+            for (String w : words) if (!n.contains(w)) { all = false; break; }
+            byNameMatch.put(o.key, all);
+         }
+      }
+      Collections.sort(out, new Comparator<RefitScreen.Option>() {
+         public int compare(RefitScreen.Option a, RefitScreen.Option b) {
+            int ga = a.usable ? 0 : a.elsewhere ? 2 : 1, gb = b.usable ? 0 : b.elsewhere ? 2 : 1;
+            if (ga != gb) return ga - gb;
+            if (words.length > 0) {
+               boolean ma = Boolean.TRUE.equals(byNameMatch.get(a.key)), mb = Boolean.TRUE.equals(byNameMatch.get(b.key));
+               if (ma != mb) return ma ? -1 : 1;
+            }
+            int c = byName ? optionName(a, names).compareToIgnoreCase(optionName(b, names)) : Float.compare(value.get(a.key), value.get(b.key));
+            if (f.descending) c = -c;
+            if (c != 0) return c;
+            if (!byName) {
+               c = optionName(a, names).compareToIgnoreCase(optionName(b, names));
+               if (c != 0) return c;
+            }
+            return Float.compare(a.price, b.price);
+         }
+      });
+      if (empty != null) out.add(0, empty);
+      return out;
+   }
+
+   private static String optionName(RefitScreen.Option o, FriendRefit.Names names) {
+      return o.name != null ? o.name : names.item(o.key);
+   }
+
+   /** Refit Filters' damage type colours. */
+   private static final Color[] DAMAGE = { new Color(199, 182, 158), new Color(208, 52, 56), new Color(125, 194, 255), new Color(255, 255, 131) };
+
+   /** One of the filter rows' buttons: lit in its colour when on. */
+   private void filterChip(float x, float y, float w, float h, String label, boolean on, Color c, int index) {
+      boolean over = LobbyScreen.inside(x, y, w, h);
+      LobbyScreen.fill(x, y, w, h, on ? Style.alpha(c, 60) : (over ? TILE_OVER : new Color(0, 0, 0, 80)));
+      LobbyScreen.outline(x, y, w, h, on ? c : (over ? CYAN : LobbyScreen.LINE));
+      float lh = Style.lineHeight(SMALL);
+      Style.text(label, SMALL, on ? Color.WHITE : (over ? Panel.TEXT : Style.FAINT), x + (w - Style.width(label, SMALL)) / 2f, y + h - (h - lh) / 2f, w + 20f);
+      this.hits.add(new RefitScreen.Hit(x, y, w, h, H_FILTER, index, ""));
+   }
+
+   /**
+    * Refit Filters' rows over the weapon or wing cards: a head (click to fold; how many filters are on; RESET), the
+    * toggles (wrapping), the slider for one stat with its stat buttons, and the sort row. Returns the y under them.
+    */
+   private float filterBlock(RefitFilter f, float x, float top, float w) {
+      float h = 22f, gap = 4f, lh = Style.lineHeight(SMALL);
+      if (!this.filtersFoldSet) {
+         this.filtersFoldSet = true;
+         this.filtersFolded = this.compact; // a short screen keeps its room for the cards
+      }
+      // the slider follows the mouse while its button is held after a click on it
+      if (this.sliderDrag != 0) {
+         if (org.lwjgl.input.Mouse.isButtonDown(0) && this.sliderTrack != null && !this.filtersFolded) {
+            float v = f.valueAt((Style.mx() - this.sliderTrack[0]) / this.sliderTrack[1]);
+            float was = this.sliderDrag == 2 ? f.hi[f.stat] : f.lo[f.stat];
+            if (v != was) {
+               f.setLimit(this.sliderDrag == 2, v);
+               this.cardScroll = 0;
+               this.optAt = 0;
+            }
+         } else {
+            this.sliderDrag = 0;
+         }
+      }
+      int n = f.active();
+      String head = (this.filtersFolded ? "[+]  " : "[-]  ") + "FILTERS & SORT";
+      float hw = Style.width(head, SMALL) + 12f;
+      boolean overHead = LobbyScreen.inside(x, top - h, hw, h);
+      Style.text(head, SMALL, overHead ? Color.WHITE : CYAN, x + 2f, top - (h - lh) / 2f, hw + 20f);
+      this.hits.add(new RefitScreen.Hit(x, top - h, hw, h, H_FILTER, F_FOLD, ""));
+      float right = x + w;
+      if (n > 0 || f.sorted()) {
+         float bw = Style.width("RESET", SMALL) + 24f;
+         right -= bw;
+         boolean over = LobbyScreen.inside(right, top - h, bw, h);
+         Style.button(right, top - h, bw, h, "RESET", Panel.WARN, true, over);
+         this.hits.add(new RefitScreen.Hit(right, top - h, bw, h, H_FILTER, F_RESET, ""));
+         right -= 8f;
+      }
+      String note = this.filtersFolded
+         ? (n > 0 ? n + (n == 1 ? " filter on" : " filters on") : "")
+            + (f.sorted() ? (n > 0 ? ",  " : "") + "sorted by " + f.sorts[f.sort] + (f.descending ? " (high first)" : " (low first)") : "")
+         : "Click: only that.  Shift+click: toggle.";
+      if (!note.isEmpty() && right - (x + hw) > 40f) {
+         this.line(note, this.ui.body, this.filtersFolded ? Panel.WARN : Style.FAINT, x + hw + 6f, top - (h - Style.lineHeight(this.ui.body)) / 2f, right - (x + hw) - 10f);
+      }
+      float y = top - h - gap;
+      if (this.filtersFolded) {
+         this.sliderTrack = null;
+         return y;
+      }
+      // the toggles, a little apart group from group, wrapping when the column is narrow
+      float cx = x;
+      for (int i = 0; i < f.labels.length; i++) {
+         float cw = Style.width(f.labels[i], SMALL) + 16f;
+         if (i > 0 && f.groups[i] != f.groups[i - 1]) cx += 8f;
+         float need = cw; // a group starting goes to the next line whole, if it fits there
+         if (i == 0 || f.groups[i] != f.groups[i - 1]) {
+            need = 0f;
+            for (int k = i; k < f.labels.length && f.groups[k] == f.groups[i]; k++) need += Style.width(f.labels[k], SMALL) + 20f;
+            need = Math.min(need - 4f, w);
+         }
+         if (cx + need > x + w && cx > x) {
+            cx = x;
+            y -= h + gap;
+         }
+         Color c = f.groups[i] == 0 && i < DAMAGE.length ? DAMAGE[i] : CYAN;
+         this.filterChip(cx, y - h, cw, h, f.labels[i], f.on[i], c, F_TOGGLE + i);
+         cx += cw + 4f;
+      }
+      y -= h + gap;
+      // the slider: which stat, the track with its two ends, the limits in words
+      cx = x;
+      for (int i = 0; i < f.stats.length; i++) {
+         float cw = Style.width(f.stats[i], SMALL) + 16f;
+         this.filterChip(cx, y - h, cw, h, f.stats[i], i == f.stat, CYAN, F_STAT + i);
+         cx += cw + 4f;
+      }
+      String limits = f.rangeText(f.stat);
+      float textW = Math.max(Style.width("1500 or more", this.ui.body), Style.width(limits, this.ui.body)) + 8f;
+      float tx = cx + 14f, tw = x + w - textW - 14f - tx;
+      if (tw < 90f) { // no room beside the buttons: the track goes under them
+         y -= h + gap;
+         tx = x + 10f;
+         tw = w - textW - 24f;
+      }
+      float mid = y - h / 2f;
+      float[] sc = f.scales[f.stat];
+      int steps = Math.round((sc[1] - sc[0]) / sc[2]);
+      LobbyScreen.fill(tx, mid - 1f, tw, 2f, LobbyScreen.LINE);
+      if (steps > 0 && steps <= 40) {
+         for (int k = 0; k <= steps; k++) LobbyScreen.fill(tx + tw * k / steps - 0.5f, mid - 4f, 1f, 8f, Style.alpha(LobbyScreen.LINE, 70));
+      }
+      float a = tx + tw * f.fraction(f.lo[f.stat]), b = tx + tw * f.fraction(f.hi[f.stat]);
+      LobbyScreen.fill(a, mid - 2f, Math.max(1f, b - a), 4f, CYAN);
+      boolean overTrack = LobbyScreen.inside(tx - 8f, y - h, tw + 16f, h);
+      for (int e = 0; e < 2; e++) {
+         float hx = e == 0 ? a : b;
+         boolean held = this.sliderDrag == e + 1;
+         LobbyScreen.fill(hx - 4f, mid - 8f, 8f, 16f, held ? Color.WHITE : (overTrack ? CYAN : Style.alpha(CYAN, 200)));
+      }
+      this.sliderTrack = new float[] { tx, tw };
+      this.hits.add(new RefitScreen.Hit(tx - 8f, y - h, tw + 16f, h, H_FILTER, F_SLIDER, ""));
+      Style.text(limits, this.ui.body, limits.equals("any") ? Style.FAINT : Panel.TEXT, tx + tw + 14f, y - (h - Style.lineHeight(this.ui.body)) / 2f, textW + 20f);
+      y -= h + gap;
+      // the sort row
+      Style.text("SORT", SMALL, Style.DIM, x + 2f, y - (h - lh) / 2f, 60f);
+      cx = x + Style.width("SORT", SMALL) + 12f;
+      for (int i = 0; i < f.sorts.length; i++) {
+         boolean onIt = i == f.sort;
+         String label = f.sorts[i] + (onIt ? (f.descending ? " v" : " ^") : "");
+         float cw = Style.width(f.sorts[i] + " v", SMALL) + 14f;
+         if (cx + cw > x + w && cx > x) {
+            cx = x;
+            y -= h + gap;
+         }
+         this.filterChip(cx, y - h, cw, h, label, onIt, CYAN, F_SORT + i);
+         cx += cw + 4f;
+      }
+      return y - h - gap;
+   }
+
+   /** A click on the filter rows. */
+   private void filterClick(RefitScreen.Row row, int index, float mx) {
+      if (index == F_FOLD) {
+         this.filtersFolded = !this.filtersFolded;
+         return;
+      }
+      if (row == null || row.kind != 0 && row.kind != 1) return;
+      RefitFilter f = RefitFilter.of(row.kind == 1);
+      if (index == F_RESET) {
+         f.reset();
+      } else if (index == F_SLIDER) {
+         if (this.sliderTrack == null) return;
+         float frac = (mx - this.sliderTrack[0]) / this.sliderTrack[1];
+         float v = f.valueAt(frac);
+         float dl = Math.abs(f.fraction(f.lo[f.stat]) - frac), dh = Math.abs(f.fraction(f.hi[f.stat]) - frac);
+         // the nearer end; with both ends at one place, the side the click is on
+         boolean upper = dh < dl || (dh == dl && frac > f.fraction(f.hi[f.stat]));
+         f.setLimit(upper, v);
+         this.sliderDrag = upper ? 2 : 1;
+      } else if (index >= F_SORT) {
+         f.sortBy(index - F_SORT);
+      } else if (index >= F_STAT) {
+         f.stat = Math.max(0, Math.min(f.stats.length - 1, index - F_STAT));
+      } else {
+         f.toggle(index - F_TOGGLE);
+      }
+      this.cardScroll = 0;
+      this.optAt = 0;
    }
 
    private float searchBox(RefitScreen.Row var1, float var2, float var3, float var4) {

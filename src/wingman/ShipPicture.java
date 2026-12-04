@@ -231,6 +231,8 @@ final class ShipPicture {
         String under, base, gun;
         float[] centre; // pixels from the bottom left; null: the picture's middle
         boolean barrelBelow;
+        /** Its .wpn file was read: what it says of a barrel is final (none named, none drawn). */
+        boolean noGun;
     }
 
     /** Weapon id + mount ("t" turret, "h" hardpoint) -> how it is drawn. */
@@ -258,9 +260,12 @@ final class ShipPicture {
             org.json.JSONObject j = null;
             try { j = Global.getSettings().loadJSON("data/weapons/" + weaponId + ".wpn"); } catch (Throwable t) { /* named otherwise */ }
             if (j != null) {
+                l.noGun = true; // (unless it names one, below)
                 l.centre = pair(j, hardpoint ? "hardpointCenter" : "turretCenter");
                 String gun = j.optString(hardpoint ? "hardpointGunSprite" : "turretGunSprite", "");
                 l.gun = gun.isEmpty() ? null : gun;
+                // the game draws a separate barrel only for a weapon that recoils ("visualRecoil" 0: the base shows it)
+                if (j.has("visualRecoil") && num(j, "visualRecoil") == 0f) l.gun = null;
                 org.json.JSONArray hints = j.optJSONArray("renderHints");
                 if (hints != null) for (int i = 0; i < hints.length(); i++) if ("RENDER_BARREL_BELOW".equals(hints.optString(i, ""))) l.barrelBelow = true;
             }
@@ -272,6 +277,63 @@ final class ShipPicture {
         } catch (Throwable t) { l = null; }
         looks.put(key, l);
         return l;
+    }
+
+    /**
+     * A weapon's picture fitted into a square (bottom-left x, y), as the game's own refit screen shows it: its
+     * under-picture, base and barrel layered as in battle (the barrel under the base for RENDER_BARREL_BELOW), all
+     * pinned on the weapon's pivot, pointing up. Its turret look, else its hardpoint look. False when there is no
+     * picture to draw yet (the caller shows its own).
+     */
+    static boolean weaponIcon(String weaponId, float x, float y, float size, float alpha) {
+        Look l = look(weaponId, false);
+        if (l == null || LobbyScreen.sprite(l.base) == null) l = look(weaponId, true);
+        if (l == null || LobbyScreen.sprite(l.base) == null) return false;
+        String gun = l.gun != null || l.noGun ? l.gun : guessedBarrel(l.base);
+        String[] layers = l.barrelBelow ? new String[] { l.under, gun, l.base } : new String[] { l.under, l.base, gun };
+        SpriteAPI[] s = new SpriteAPI[layers.length];
+        // how far the pictures reach around the pivot (pixels: right and up are positive)
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (int i = 0; i < layers.length; i++) {
+            s[i] = LobbyScreen.sprite(layers[i]);
+            if (s[i] == null) continue;
+            float w = s[i].getWidth(), h = s[i].getHeight();
+            float cx = l.centre == null ? w / 2f : l.centre[0], cy = l.centre == null ? h / 2f : l.centre[1];
+            minX = Math.min(minX, -cx); maxX = Math.max(maxX, w - cx);
+            minY = Math.min(minY, -cy); maxY = Math.max(maxY, h - cy);
+        }
+        if (maxX <= minX || maxY <= minY) return false;
+        float k = Math.min(size / (maxX - minX), size / (maxY - minY));
+        float px = x + size / 2f - (minX + maxX) / 2f * k, py = y + size / 2f - (minY + maxY) / 2f * k;
+        for (SpriteAPI p : s) {
+            if (p == null) continue;
+            float w = p.getWidth(), h = p.getHeight();
+            float cx = l.centre == null ? w / 2f : l.centre[0], cy = l.centre == null ? h / 2f : l.centre[1];
+            p.setSize(w * k, h * k);
+            p.setAngle(0f);
+            p.setColor(java.awt.Color.WHITE);
+            p.setAlphaMult(alpha);
+            p.renderAtCenter(px + (w / 2f - cx) * k, py + (h / 2f - cy) * k);
+            p.setSize(w, h);
+            p.setAlphaMult(1f);
+        }
+        return true;
+    }
+
+    /** Base picture -> its barrel picture found by name, for weapons whose .wpn file couldn't be read (kept). */
+    private static final Map<String, String> barrels = new HashMap<String, String>();
+
+    /** "x_turret_base.png": "x_turret_recoil.png" (the game's own naming), "_barrel", "_barrels" or "_gun", if there is one. */
+    private static String guessedBarrel(String base) {
+        if (base == null || !base.contains("_base")) return null;
+        if (barrels.containsKey(base)) return barrels.get(base);
+        String found = null;
+        for (String with : new String[] { "_recoil", "_barrel", "_barrels", "_gun" }) {
+            String name = base.replace("_base", with);
+            if (LobbyScreen.sprite(name) != null) { found = name; break; }
+        }
+        barrels.put(base, found);
+        return found;
     }
 
     /** One weapon sprite with its pivot at (px, py) on screen, pointing angle degrees left of the nose. */

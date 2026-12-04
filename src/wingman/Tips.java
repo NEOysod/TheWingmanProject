@@ -26,6 +26,8 @@ final class Tips {
     private static final class Tip {
         String title = "", kind = "", text = "";
         final List<String[]> stats = new ArrayList<String[]>();
+        /** A fighter wing's craft weapons, as the game's own pop-up lists them: "2x Light Machine Gun", and what it is. */
+        final List<String[]> arms = new ArrayList<String[]>();
         /** What it changes on the ship it is shown for: each part's heading and its numbers, before and after. */
         final List<Section> sections = new ArrayList<Section>();
     }
@@ -186,13 +188,76 @@ final class Tips {
         try { t.stats.add(new String[] { "Ordnance points", num(f.getOpCost(null)) }); } catch (Throwable e) { /* left out */ }
         t.stats.add(new String[] { "Fighters", String.valueOf(f.getNumFighters()) });
         t.stats.add(new String[] { "Refit time", num(f.getRefitTime()) + " s" });
-        if (f.getAttackRunRange() > 0f) t.stats.add(new String[] { "Attack range", num(f.getAttackRunRange()) });
+        try { if (f.getRange() > 0f) t.stats.add(new String[] { "Range", num(f.getRange()) }); } catch (Throwable e) { /* left out */ }
+        if (f.getAttackRunRange() > 0f) t.stats.add(new String[] { "Attack run range", num(f.getAttackRunRange()) });
         try {
-            String hull = f.getVariant().getHullSpec().getHullName();
-            t.stats.add(new String[] { "Craft", hull });
-            t.text = description(f.getVariant().getHullSpec().getBaseHullId(), Description.Type.SHIP);
+            com.fs.starfarer.api.combat.ShipHullSpecAPI h = f.getVariant().getHullSpec();
+            t.stats.add(new String[] { "Craft", h.getHullName() });
+            craft(t, h);
+            t.text = description(h.getBaseHullId(), Description.Type.SHIP);
         } catch (Throwable e) { /* no craft named */ }
+        try { arms(t, f.getVariant()); } catch (Throwable e) { /* no armaments listed */ }
         return t;
+    }
+
+    /** One craft's own numbers, as the game's wing pop-up has them: hull, armor, its shield or phase cloak, speed, system. */
+    private static void craft(Tip t, com.fs.starfarer.api.combat.ShipHullSpecAPI h) {
+        try { t.stats.add(new String[] { "Hull", num(h.getHitpoints()) }); } catch (Throwable e) { /* left out */ }
+        try { t.stats.add(new String[] { "Armor", num(h.getArmorRating()) }); } catch (Throwable e) { /* left out */ }
+        try {
+            com.fs.starfarer.api.combat.ShieldAPI.ShieldType s = h.getShieldType();
+            String d = null;
+            if (s == com.fs.starfarer.api.combat.ShieldAPI.ShieldType.PHASE) d = "Phase cloak";
+            else if (s == com.fs.starfarer.api.combat.ShieldAPI.ShieldType.FRONT || s == com.fs.starfarer.api.combat.ShieldAPI.ShieldType.OMNI) {
+                d = cap(s.name()) + " shield";
+                try { d += ",  " + Math.round(h.getShieldSpec().getArc()) + " arc"; } catch (Throwable e) { /* no arc */ }
+            }
+            if (d != null) t.stats.add(new String[] { "Defense", d });
+        } catch (Throwable e) { /* left out */ }
+        try { t.stats.add(new String[] { "Top speed", num(h.getEngineSpec().getMaxSpeed()) }); } catch (Throwable e) { /* left out */ }
+        try {
+            String sys = h.getShipSystemId();
+            if (sys != null && !sys.isEmpty()) t.stats.add(new String[] { "System", Global.getSettings().getShipSystemSpec(sys).getName() });
+        } catch (Throwable e) { /* left out */ }
+    }
+
+    /**
+     * A craft's weapons, each counted once per slot it is in: the variant's fitted ones and the hull's built-in ones
+     * (decorative slots left out), in the order first met. Each with its damage type, range, and PD when it is one.
+     */
+    private static void arms(Tip t, com.fs.starfarer.api.combat.ShipVariantAPI v) {
+        com.fs.starfarer.api.combat.ShipHullSpecAPI h = v.getHullSpec();
+        Map<String, String> bySlot = new java.util.LinkedHashMap<String, String>();
+        for (String slot : v.getFittedWeaponSlots()) {
+            String id = v.getWeaponId(slot);
+            if (id != null && !id.isEmpty()) bySlot.put(slot, id);
+        }
+        try {
+            Map<String, String> built = h.getBuiltInWeapons();
+            if (built != null) for (Map.Entry<String, String> e : built.entrySet()) if (!bySlot.containsKey(e.getKey()) && e.getValue() != null) bySlot.put(e.getKey(), e.getValue());
+        } catch (Throwable e) { /* the variant's only */ }
+        Map<String, Integer> count = new java.util.LinkedHashMap<String, Integer>();
+        for (Map.Entry<String, String> e : bySlot.entrySet()) {
+            try {
+                com.fs.starfarer.api.loading.WeaponSlotAPI s = h.getWeaponSlotAPI(e.getKey());
+                if (s != null && (s.isDecorative() || s.isSystemSlot())) continue;
+            } catch (Throwable x) { /* counted */ }
+            Integer n = count.get(e.getValue());
+            count.put(e.getValue(), n == null ? 1 : n + 1);
+        }
+        for (Map.Entry<String, Integer> e : count.entrySet()) {
+            String name = e.getKey(), what = "";
+            try {
+                WeaponSpecAPI w = Global.getSettings().getWeaponSpec(e.getKey());
+                name = w.getWeaponName();
+                StringBuilder sb = new StringBuilder();
+                if (w.getDamageType() != null) sb.append(w.getDamageType().getDisplayName().toLowerCase());
+                if (w.getMaxRange() > 0f) sb.append(sb.length() == 0 ? "" : ",  ").append(Math.round(w.getMaxRange())).append(" range");
+                if (w.getAIHints().contains(WeaponAPI.AIHints.PD) || w.getAIHints().contains(WeaponAPI.AIHints.PD_ONLY)) sb.append(",  PD");
+                what = sb.toString();
+            } catch (Throwable x) { /* its id then */ }
+            t.arms.add(new String[] { e.getValue() + "x  " + name, what });
+        }
     }
 
     private static Tip hullMod(String id, String hullSize, ShipEffects.Ship on) {
@@ -270,9 +335,9 @@ final class Tips {
     /** The pop-up by the mouse, kept on the screen. 'op': the ordnance points on this ship, if known (else the item's own). */
     private static void render(Tip t, int op) {
         String body = Style.body();
-        float w = t.sections.isEmpty() ? 400f : 450f, pad = 12f, inner = w - 2 * pad;
+        float w = t.sections.isEmpty() && t.arms.isEmpty() ? 400f : 450f, pad = 12f, inner = w - 2 * pad;
         float rowH = Style.lineHeight(body) + 3f;
-        float secH = 0f;
+        float secH = t.arms.isEmpty() ? 0f : Style.lineHeight(body) + 6f + t.arms.size() * rowH + 6f;
         for (Section s : t.sections) {
             secH += Style.lineHeight(body) + 6f + Math.min(s.changes.size(), MAX_ROWS) * rowH + (s.changes.size() > MAX_ROWS ? rowH : 0f)
                     + (s.note.isEmpty() ? 0f : Style.height(s.note, Style.SMALL_FONT, inner) + 4f) + 6f;
@@ -307,6 +372,16 @@ final class Tips {
             Style.text(value, body, Style.TEXT, x + pad + labelW, cy, inner - labelW);
         }
         top -= t.stats.size() * rowH + 6f;
+        if (!t.arms.isEmpty()) { // a wing's craft weapons: "2x  Name", then its damage type and range
+            Style.rule(x + pad, top + 2f, inner);
+            top = Style.text("Armaments", body, Style.ACCENT, x + pad, top - 4f, inner) - 2f;
+            for (String[] a : t.arms) {
+                Style.text(RefitScreen.fit(a[0], body, inner * 0.55f), body, Style.TEXT, x + pad, top, inner * 0.55f + 40f);
+                Style.text(RefitScreen.fit(a[1], body, inner * 0.44f), body, Style.DIM, x + pad + inner * 0.56f, top, inner * 0.44f + 40f);
+                top -= rowH;
+            }
+            top -= 6f;
+        }
         for (Section s : t.sections) { // what it changes on this ship: name, before -> after (green better, red worse)
             Style.rule(x + pad, top + 2f, inner);
             top = Style.text(s.title, body, Style.ACCENT, x + pad, top - 4f, inner) - 2f;

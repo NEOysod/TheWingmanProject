@@ -551,7 +551,7 @@ final class WishListPanel implements CampaignInputListener, CampaignUIRenderingL
       boolean var8 = LobbyScreen.inside(var2, var3 + 2.0F, var4, var5 - 4.0F);
       LobbyScreen.fill(var2 + 10.0F, var3 + 2.0F, var4 - 10.0F, var5 - 4.0F, var8 ? ROW_OVER : ROW);
       float var9 = var5 - 10.0F;
-      RefitScreen.iconBox(RefitScreen.picture(var1.key, false), var2 + 16.0F, var3 + 5.0F, var9, false);
+      RefitScreen.itemBox(var1.key, false, var2 + 16.0F, var3 + 5.0F, var9, false);
       float var10 = var2 + 16.0F + var9 + 10.0F;
       WishList.Offer var11 = WishList.bestOffer(var1.player, var1.key);
       int[] var12 = WishList.canBuy(var1.player, var1.key);
