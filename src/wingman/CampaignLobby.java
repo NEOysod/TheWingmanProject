@@ -68,6 +68,7 @@ final class CampaignLobby implements EveryFrameScript {
             WishList.advance(s);
             FriendRefit.applyWaiting();
             aftermath(s);
+            HostRadar.advance(s); // the radar, for joiners looking at the lobby's Radar page
             // The fleet as joiners see it: sent when it (or who picked what) changes, and every few seconds anyway.
             if (s.getPlayers().isEmpty()) return;
             if (now - lastBuilt < 1000) return; // the fleet is looked at once a second, not every frame

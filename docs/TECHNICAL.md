@@ -42,6 +42,7 @@ Three constraints shape almost every detail:
 | Battle plugins (registered in `data/config/settings.json`) | `WingmanHostPlugin` (host side of every battle), `WingmanTitlePlugin` (title screen panel); `WingmanClientPlugin` is attached by the join mission |
 | Host helpers | `RemotePilotAI`, `HostDamage`, `HostExtras`, `HostEnvironment`, `Backdrop` (planets, both sides), `HostOrders`, `ShipStats` |
 | Lobby and reports | `LobbyScreen`, `TitleMenu`, `AfterAction` (joiner); `BattleStats`, `HostCampaign` (host); `MissedLookups`; messages `CampaignCopy`, `Plain`, `BattleReport`, `Aftermath` |
+| Campaign radar (6.9) | `HostRadar` (host), `RadarPanel` (joiner, a page of `LobbyScreen`); message `RadarView` |
 | Friend refit (6.8) | `FriendRefit`, `FriendRefitPanel` (host), `RefitScreen` (joiner, a page of `LobbyScreen`); messages `RefitData`, `RefitRequest`, `RefitResult`; `RefitPlan` (totals and checks, both sides) |
 | Joiner helpers | `PuppetAI`, `PuppetMissileAI`, `GuardedMissileAI`, `HullGuard`, `LocalDamage`, `NoDamage`, `ClientEnvironment`, `ClientOrders`, `CampaignStandIn`, `ObjectiveMirror`, `MirrorObjectiveEffect`, `MessageTap`, `MessageSpy`, `BayLink`, `Subsystems`, `SystemWatch`, `Compat`, `Groups` |
 | Title screen and joining | `WingmanTitlePlugin`, `JoinForm`, `SavedJoin`, `JoinSetup`, `TitleLauncher`, `data/missions/wingman_join/MissionDefinition.java` |
@@ -180,8 +181,8 @@ mods; see `docs/MOD_API.md`), `INPUT_MODE` (steady controls on or off), and read
 
 ### 4.6 Messages
 
-Protocol version 65 (`Msg.PROTOCOL_VERSION`; 65 since ships carry the host's ship id and the channels 77-81 below
-came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
+Protocol version 67 (`Msg.PROTOCOL_VERSION`; 67 since the campaign radar, `RADAR` and `RADAR_WATCH`; 66 since
+`PACE`; 65 since ships carry the host's ship id and the channels 77-81 below came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
 big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per character. Every read checks bounds
 (`IOException("message cut short")`).
 
@@ -255,6 +256,8 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
 | 83 | SHOT_FATES | host → joiner (droppable) | ordinary shots' ends: struck (point in the struck ship's frame, shield), taken off, turned (velocity, facing, side); with firing ship, weapon id hash, host clock and age |
 | 84 | VISUALS | host → joiner (droppable) | effects mods drew in AI or damage-listener frames: arc (ends held to ships, thickness, colours, sound), explosion, hit / smooth particle; frame kind and the drawing class's hash |
 | 85 | PACE | host → joiner (droppable), 2×/s | how fast the host's battle ran over the last half second against its wall clock (a float, 1 = real time); the joiner's `keepPace` follows it |
+| 86 | RADAR | host → joiner, 1×/s while they watch | what the host's campaign radar shows (`RadarView`, 6.9): location name and id, hyperspace or not, date, the host's fleet (place, heading, sensor range, name, ships, moving); things within 12,000 of it, nearest first (≤ 160): kind, place from the host's fleet (2 units a step), radius, heading, colour, fleet icon size, flags (hostile, market), ships, name (≤ 48), second line (≤ 60), the game's map icon (≤ 120) |
+| 87 | RADAR_WATCH | joiner → host | a byte: 1 = the joiner is looking at the lobby's Radar page (said again every 5 s), 0 = not; a battle's `SYNC_REQ` also stops it |
 | 76 | CHAT | both | joiner → host: a line (≤ 200 characters, ≤ 6 per 10 s, control characters dropped). Host → all: P number, name, line; `ChatLog` keeps the last 100 on each PC |
 | 64 | REFIT_DATA | host → joiner | what the refit screen shows (`RefitData`, 6.8): the ship (weapons by slot ≤ 160, bays ≤ 20, hull mods, S-mods, permanent mods ≤ 600 each; OP, vents, capacitors and S-mods with their limits), credits, story points, cargo, storage, submarkets (≤ 8: name, tariff, usable or why not, stock, what each won't sell or buy), known hull mods (≤ 600), base values (≤ 2,000); ≤ 300 items per list |
 
@@ -718,6 +721,38 @@ changes in the host's campaign until the host accepts a refit.
   mod being fitted in the same request (they can be filled once it is accepted); mods' own refit features.
 
 ---
+
+### 6.9 The campaign radar for joiners (`HostRadar`, `RadarPanel`)
+
+Joiners wait on the title screen while the host flies the campaign map; the lobby's RADAR page shows them the
+host's radar.
+
+- **Asking:** the joiner sends `RADAR_WATCH 1` while the full-screen lobby is up on the RADAR page (again every
+  5 s, in case the host forgot), and `0` when it leaves that page, closes the lobby, or goes into a battle. The host
+  keeps it in `Player.radarWatch` (network thread) and drops it on the battle's `SYNC_REQ`.
+- **The host** (`HostRadar.advance`, from `CampaignLobby.advance` on the game thread, campaign map only, paused or
+  not): with anyone watching, it builds the view once a second (at once for someone who just started watching)
+  and sends the same bytes to each watcher, at most once every 0.95 s. Nobody watching: nothing is built. 30
+  failures in a row switch it off for the session (the lobby goes on).
+- **What is in it** (`HostRadar.build`): the player fleet's location; planets and stars (map colour from the
+  planet spec, radius, type, a colony's faction and size); jump points (a star system's anchor in hyperspace drawn
+  as its star, gravity wells and wormholes with their icons); custom entities that are stations, gates,
+  objectives or markets, and others the map shows an icon for that the host can see; fleets the host can see. Only
+  what the host's own map shows: anything still `isDiscoverable()` is left out, station-mode fleets are left to
+  their station, a fleet at `SENSOR_CONTACT` goes as a grey contact without name, faction or count, and one at
+  `COMPOSITION_DETAILS` as "Unidentified fleet". Faction colours are `getBaseUIColor()`; hostile is
+  `isHostileTo(playerFleet)`. Fleet icon size 0-3 by fleet points (40, 100, 200). Within 12,000 of the host's
+  fleet, nearest first, at most 160.
+- **The joiner** (`RadarPanel`, lobby page `RADAR`): left, the radar in the game's holder (hatching to its right,
+  range rings), the host's fleet in green in the middle with its sensor range as a dashed ring. Stars and planets
+  are discs in their map colours (clipped at the edge, colonies ringed); everything else is drawn with the game's
+  own map icons (`systemMap` sprites: fleets 0-3 turned to their heading and tinted by faction, a red ring when
+  hostile; sensor contacts; stations, jump points, objectives and gates by the icon the host named, only paths
+  under `graphics/` load). Names for colonies and stations, stars, jump points and gates (other planets zoomed
+  in), none over another. Pointing at anything shows its name, second line and distance. Zoom 3,000 / 6,000 /
+  12,000 by the mouse wheel, - and +, or the buttons; a scale bar. Right of the radar: location and date, the
+  host's fleet, the zoom, and whether the view is live, late (no update for 6 s) or from before the host's battle
+  (dimmed). The right-hand window will hold the host's intel.
 
 ## 7. The joiner (`WingmanClientPlugin`)
 
@@ -1551,8 +1586,9 @@ Needs the agent on the host.
   private `titleWidget`'s `hide()`/`show()` through `MethodHandles` (0.98.5a-RC5: a class named `com.fs.starfarer.title.Object`); if that
   fails the old corner box is used. Page FLEET: the host's fleet (size tag, name, CR, who picked it), a card for the
   marked ship (hull sprite, designation, size, CR, officer and personality, weapons and wings, hull mods, whether
-  it can be picked), your ship, the players and their picks, the last battle in a line. Page LAST BATTLE (Tab): the
-  after-action report and the aftermath (6.7). Keys as before plus Tab.
+  it can be picked), your ship, the players and their picks, the last battle in a line. Page RADAR (Tab): the host's
+  campaign radar (6.9). Page LAST BATTLE (Tab again): the after-action report and the aftermath (6.7). Tab goes
+  FLEET, RADAR, LAST BATTLE and round; the tabs take clicks.
 - **Leaving a battle** (`WingmanClientPlugin.straightOut`): instead of `endCombat` (which opens the join mission's
   results screen, about this PC's copy only), the battle's `doEndOfCombatProcessing()` and then the combat state's
   `goToState(TitleScreenState.STATE_ID)`, as the results screen's Continue would, without storing `missionResults`

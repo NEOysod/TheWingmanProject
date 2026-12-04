@@ -13,6 +13,7 @@ import wingman.net.CampaignCopy;
 import wingman.net.In;
 import wingman.net.Out;
 import wingman.net.Plain;
+import wingman.net.RadarView;
 import wingman.net.Roster;
 
 /**
@@ -148,6 +149,31 @@ public class DataTest {
         check(ro2.refitMarket.isEmpty(), "roster: no refit by default");
         ro.refitMarket = "Jangala\n";
         check(Roster.decode(ro.encode()).refitMarket.equals("Jangala"), "roster: where friends may refit, cleaned");
+
+        // ---- the host's campaign radar ----
+        RadarView rad = new RadarView();
+        rad.location = "Corvus Star System"; rad.locationId = "corvus"; rad.date = "c.206.3.15"; rad.hostX = 1234.5f; rad.hostY = -8000.25f;
+        rad.hostFacing = -30f; rad.sensorRange = 1800f; rad.hostFleet = "Your fleet\n"; rad.hostShips = 14; rad.moving = true;
+        RadarView.Blip rbf = new RadarView.Blip();
+        rbf.kind = RadarView.FLEET; rbf.x = -2501f; rbf.y = 777f; rbf.radius = 40f; rbf.facing = 450f; rbf.color = 0x9ACD32; rbf.size = 2; rbf.ships = 9;
+        rbf.flags = RadarView.HOSTILE; rbf.name = "Pirate Raiders"; rbf.sub = "Pirates, 9 ships"; rad.blips.add(rbf);
+        RadarView.Blip rbs = new RadarView.Blip();
+        rbs.kind = RadarView.STATION; rbs.x = 100000f; rbs.y = -100000f; rbs.icon = "graphics/icons/station0.png"; rbs.flags = RadarView.MARKET; rad.blips.add(rbs);
+        RadarView rad2 = RadarView.decode(rad.encode());
+        check(rad2.location.equals("Corvus Star System") && rad2.locationId.equals("corvus") && rad2.date.equals("c.206.3.15") && !rad2.hyperspace, "radar: where and when");
+        check(rad2.hostX == 1234.5f && rad2.hostY == -8000.25f && Math.abs(rad2.hostFacing - 330f) < 0.2f && rad2.sensorRange == 1800f, "radar: the host's fleet, place, heading and sensor range");
+        check(rad2.hostFleet.equals("Your fleet") && rad2.hostShips == 14 && rad2.moving, "radar: the host's fleet name (cleaned) and size");
+        RadarView.Blip rbf2 = rad2.blips.get(0);
+        check(rbf2.kind == RadarView.FLEET && Math.abs(rbf2.x + 2501f) <= 1f && Math.abs(rbf2.y - 777f) <= 1f && Math.abs(rbf2.facing - 90f) < 1.5f, "radar: a fleet's place and heading");
+        check(rbf2.color == 0x9ACD32 && rbf2.size == 2 && rbf2.ships == 9 && rbf2.flags == RadarView.HOSTILE && rbf2.name.equals("Pirate Raiders") && rbf2.sub.equals("Pirates, 9 ships"), "radar: a fleet's colour, size and name");
+        RadarView.Blip rbs2 = rad2.blips.get(1);
+        check(rbs2.x == 65534f && rbs2.y == -65536f && rbs2.icon.equals("graphics/icons/station0.png") && (rbs2.flags & RadarView.MARKET) != 0, "radar: far places held at the edge; the game's icon");
+        for (int i = 0; i < 300; i++) rad.blips.add(new RadarView.Blip());
+        check(RadarView.decode(rad.encode()).blips.size() == RadarView.MAX_BLIPS, "radar: at most MAX_BLIPS sent");
+        byte[] radBytes = rad.encode();
+        boolean radRefused = false;
+        try { RadarView.decode(java.util.Arrays.copyOf(radBytes, radBytes.length / 2)); } catch (java.io.IOException e) { radRefused = true; }
+        check(radRefused, "radar: a cut-off message is radRefused");
 
         // ---- friend refit: what the refit screen shows ----
         wingman.net.RefitData rd = new wingman.net.RefitData();

@@ -22,8 +22,10 @@ import wingman.net.Roster;
  * Wingman's title screen panels; keys are read by WingmanTitlePlugin.
  */
 final class LobbyScreen {
-    static final int FLEET = 0, REPORT = 1, REFIT = 2;
+    static final int FLEET = 0, REPORT = 1, REFIT = 2, RADAR = 3;
     int page = FLEET;
+    /** The Radar page: the host's campaign radar (see RadarPanel). */
+    final RadarPanel radar = new RadarPanel();
 
     static final Color TITLE = new Color(120, 210, 255), LINE = new Color(120, 210, 255, 90), MARK = new Color(120, 210, 255, 45);
     static final String BIG = "graphics/fonts/orbitron24aabold.fnt", HEAD = "graphics/fonts/orbitron20aabold.fnt";
@@ -71,6 +73,9 @@ final class LobbyScreen {
         Color hostColor = Panel.TEXT, noteColor = Panel.DIM;
         int at;
         boolean hostInBattle;
+        /** The host's radar as last sent (null: none yet), and how long ago it came (ms). */
+        wingman.net.RadarView radar;
+        long radarAge = -1L;
     }
 
     LabelAPI label(String text, String font, Color color, float width) {
@@ -148,12 +153,13 @@ final class LobbyScreen {
             text("CO-OP LOBBY", BIG, TITLE, hx, top, 400f);
             List<String> tabs = new java.util.ArrayList<String>();
             int active;
-            if (page == REFIT) { tabs.add("Fleet"); tabs.add("Last battle"); tabs.add("Refit"); active = 2; }
-            else { tabs.add("Fleet"); tabs.add("Last battle"); active = page == FLEET ? 0 : 1; }
+            tabs.add("Fleet"); tabs.add("Radar"); tabs.add("Last battle");
+            if (page == REFIT) tabs.add("Refit");
+            active = page == FLEET ? 0 : page == RADAR ? 1 : page == REPORT ? 2 : 3;
             float tabsW = 0f;
             for (String t : tabs) tabsW += Style.width(t.toUpperCase(), Style.SMALL_FONT) + 30f;
             float[] tat = Style.tabs(tabs, active, sw - m - v.reserveRight - tabsW, top + 2f, tabsW); // (right of them: MAIN MENU, DISCONNECT)
-            int[] pages = { FLEET, REPORT, REFIT };
+            int[] pages = { FLEET, RADAR, REPORT, REFIT };
             for (int i = 0; i < tabs.size(); i++) hits.add(new float[] { tat[i * 2], top + 2f - Style.TAB_H, tat[i * 2 + 1] - tat[i * 2], Style.TAB_H, TAB, pages[i], 0 });
             float y = top - titleH - 10f;
             // the host and the players, on one line each, under the title
@@ -179,7 +185,9 @@ final class LobbyScreen {
             String keys = page == REFIT ? "Click: choose     Mouse wheel: scroll the lists     Esc: back"
                     : page == FLEET
                     ? "Up/Down: choose     PgUp/PgDn: page     F: pick this ship     Delete: no pick     " + (v.hostInBattle ? "Enter: join the battle" : "Enter: pick")
-                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + Keys.name("chat") + ": chat     Tab: last battle     F1: how to     Esc: back"
+                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + Keys.name("chat") + ": chat     Tab: the radar     F1: how to     Esc: back"
+                    : page == RADAR
+                    ? "Mouse wheel: zoom     -/+: zoom     Tab: last battle     " + (v.hostInBattle ? "Enter: join the battle     " : "") + "F1: how to     Esc: back"
                     : "Tab: the fleet     " + (v.hostInBattle ? "Enter: join the battle     " : "") + "Esc: back";
             List<String[]> k = Style.keys(keys);
             float keysH = Style.keysHeight(k, sw - 2 * m);
@@ -188,6 +196,7 @@ final class LobbyScreen {
 
             if (page == FLEET) fleet(v, m, contentTop, sw - 2 * m, contentTop - bottom);
             else if (page == REFIT) refit.render(v, m, contentTop, sw - 2 * m, contentTop - bottom);
+            else if (page == RADAR) radar.render(this, v, m, contentTop, sw - 2 * m, contentTop - bottom);
             else report(m, contentTop, sw - 2 * m, contentTop - bottom);
 
             fill(m, bottom - 7f, sw - 2 * m, 1f, LINE);

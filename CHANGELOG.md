@@ -2,7 +2,14 @@
 
 ## Next (on the test branch)
 
-Protocol 66: everyone needs this build (0.9.4-beta can't play with it).
+Protocol 67: everyone needs this build (0.9.4-beta can't play with it).
+
+- **The host's radar in the lobby.** Joiners waiting in the lobby have a new **RADAR** tab (beside Fleet; Tab
+  goes Fleet, Radar, Last battle): the host's campaign radar, sent every second while they look at it, drawn with
+  the game's own map icons. The host's fleet is in the middle in green with its sensor range; stars, planets,
+  colonies, stations, jump points and fleets around it (hostile ones ringed in red). Point at anything to see what
+  it is; the mouse wheel or - / + zooms. Only what the host can see goes out: undiscovered things are left out and
+  a sensor contact stays a contact. The right side will hold the host's intel.
 
 - **A link whose delay swings (it fills up, then drains) no longer leaves the battle jumping to and fro.**
   - **Battle speed:** a joiner runs its copy at the host's pace. That pace was judged from when updates arrived, so

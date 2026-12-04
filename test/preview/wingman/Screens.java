@@ -125,11 +125,50 @@ final class Screens {
         AfterAction.aftermath = a;
     }
 
+    /** For the Radar page: what the host sent, how long ago, and whether the host is in a battle. */
+    static wingman.net.RadarView radarShot;
+    static long radarAgeShot = 800L;
+    static boolean battleShot;
+    static int zoomShot = 1;
+
+    static wingman.net.RadarView radarView() {
+        wingman.net.RadarView r = new wingman.net.RadarView();
+        r.location = "Corvus Star System"; r.locationId = "corvus"; r.date = "c.206.3.15";
+        r.hostFleet = "Your fleet"; r.hostShips = 14; r.moving = true; r.hostFacing = 30f; r.sensorRange = 2200f;
+        blip(r, wingman.net.RadarView.STAR, -1800, 900, 600, 0xFFE38C, 0, 0, 0, "Corvus", "Yellow Star", "");
+        blip(r, wingman.net.RadarView.PLANET, 2600, -1400, 150, 0x5FAF6A, wingman.net.RadarView.MARKET, 0, 0, "Jangala", "Terran World, Hegemony colony, size 6", "");
+        blip(r, wingman.net.RadarView.PLANET, -3500, -2200, 120, 0xA07850, 0, 0, 0, "Asharu", "Arid World", "");
+        blip(r, wingman.net.RadarView.PLANET, 5200, 2600, 320, 0xC79A6B, 0, 0, 0, "Barad", "Gas Giant", "");
+        blip(r, wingman.net.RadarView.STATION, 2950, -1150, 30, 0xEBC46C, wingman.net.RadarView.MARKET, 0, 0, "Jangala Station", "Hegemony market, size 4", "graphics/icons/station0.png");
+        blip(r, wingman.net.RadarView.JUMP_POINT, -4200, 3000, 200, 0xFFFFFF, 0, 0, 0, "Corvus Jump-point", "Jump point", "");
+        blip(r, wingman.net.RadarView.OBJECTIVE, 1200, 3800, 20, 0xEBC46C, 0, 0, 0, "Corvus Nav Buoy", "Hegemony", "graphics/icons/nav_buoy.png");
+        wingman.net.RadarView.Blip p = blip(r, wingman.net.RadarView.FLEET, -1400, -1600, 40, 0xC8B464, wingman.net.RadarView.HOSTILE, 1, 6, "Pirate Raiders", "Pirates, 6 ships", "");
+        p.facing = 60f;
+        blip(r, wingman.net.RadarView.FLEET, 3300, -600, 60, 0xEBC46C, 0, 2, 12, "Hegemony Patrol", "Hegemony, 12 ships", "").facing = 200f;
+        blip(r, wingman.net.RadarView.FLEET, 800, 1900, 30, 0x9696C8, 0, 0, 3, "Trade Fleet", "Independent, 3 ships", "").facing = 135f;
+        blip(r, wingman.net.RadarView.CONTACT, -5000, 400, 30, 0xB4B4B4, 0, 1, 0, "Sensor contact", "", "");
+        return r;
+    }
+
+    static wingman.net.RadarView.Blip blip(wingman.net.RadarView r, int kind, float x, float y, float radius, int color, int flags, int size, int ships, String name, String sub, String icon) {
+        wingman.net.RadarView.Blip b = new wingman.net.RadarView.Blip();
+        b.kind = kind; b.x = x; b.y = y; b.radius = radius; b.color = color; b.flags = flags; b.size = size; b.ships = ships; b.name = name; b.sub = sub; b.icon = icon;
+        r.blips.add(b);
+        return b;
+    }
+
+    /** Where the mouse points in the lobby-radar shot (at the pirates), screen pixels from the bottom left. */
+    static final float RADAR_MX = 351, RADAR_MY = 405;
+
     static void lobby(int page, boolean refit) {
         report();
         LobbyScreen l = new LobbyScreen();
         l.page = page;
+        l.radar.zoom = zoomShot;
         LobbyScreen.View v = new LobbyScreen.View();
+        v.radar = radarShot;
+        v.radarAge = radarShot == null ? -1L : radarAgeShot;
+        v.hostInBattle = battleShot;
         v.roster = roster();
         v.me = "Kyrizion";
         v.at = 2;
@@ -401,6 +440,11 @@ final class Screens {
         out.add(new Shot("lobby-fleet", 1920, 1080, 300, 700, new Runnable() { public void run() { lobby(LobbyScreen.FLEET, true); } }));
         out.add(new Shot("lobby-fleet-1366", 1366, 768, -1, -1, new Runnable() { public void run() { lobby(LobbyScreen.FLEET, false); } }));
         out.add(new Shot("lobby-report", 1920, 1080, -1, -1, new Runnable() { public void run() { lobby(LobbyScreen.REPORT, false); } }));
+        out.add(new Shot("lobby-radar", 1920, 1080, RADAR_MX, RADAR_MY, new Runnable() { public void run() { radarShot = radarView(); lobby(LobbyScreen.RADAR, false); radarShot = null; } }));
+        out.add(new Shot("lobby-radar-1366", 1366, 768, -1, -1, new Runnable() { public void run() { radarShot = radarView(); lobby(LobbyScreen.RADAR, true); radarShot = null; } }));
+        out.add(new Shot("lobby-radar-wide", 1920, 1080, -1, -1, new Runnable() { public void run() { radarShot = radarView(); zoomShot = 2; lobby(LobbyScreen.RADAR, false); zoomShot = 1; radarShot = null; } }));
+        out.add(new Shot("lobby-radar-battle", 1920, 1080, -1, -1, new Runnable() { public void run() { radarShot = radarView(); battleShot = true; radarAgeShot = 95000L; lobby(LobbyScreen.RADAR, false); battleShot = false; radarAgeShot = 800L; radarShot = null; } }));
+        out.add(new Shot("lobby-radar-wait", 1920, 1080, -1, -1, new Runnable() { public void run() { lobby(LobbyScreen.RADAR, false); } }));
         out.add(new Shot("refit", 1920, 1080, 900, 800, new Runnable() { public void run() { refit(false); } }));
         out.add(new Shot("refit-changed", 1920, 1080, -1, -1, new Runnable() { public void run() { refit(true); } }));
         out.add(new Shot("refit-search", 1920, 1080, -1, -1, new Runnable() { public void run() {

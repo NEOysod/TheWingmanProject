@@ -75,6 +75,10 @@ public final class HostSession {
         public String officerOffered = "";
         /** The player's own keys for mods' LunaLib settings ("mod/field" -> key code), as their game told us. */
         public volatile java.util.Map<String, Integer> lunaKeys;
+        /** This player is looking at the lobby's Radar page (Msg.RADAR_WATCH): send them the host's radar (wingman.HostRadar). */
+        public volatile boolean radarWatch;
+        /** When the radar was last sent to them (game thread; 0: not since they started looking). */
+        public long radarSentAt;
 
         // ---- position updates: what this player holds, and how they are reached ----
         /** Packs this player's updates; a new one for each battle. */
@@ -591,7 +595,7 @@ public final class HostSession {
                 try {
                     if (p.type == Msg.INPUT) pl.input.decodeIfNewer(p.data);
                     else if (p.type == Msg.UDP_READY) pl.udpReady = true;
-                    else if (p.type == Msg.SYNC_REQ) pl.needsSync = true;
+                    else if (p.type == Msg.SYNC_REQ) { pl.needsSync = true; pl.radarWatch = false; } // (in a battle: no radar until they look again)
                     else if (p.type == Msg.NEED_KEY) pl.needKey = true;
                     else if (p.type == Msg.READY) {
                         In in = Msg.reader(p.data);
@@ -629,6 +633,9 @@ public final class HostSession {
                     else if (p.type == Msg.REFIT_ASK) {
                         String id = Msg.reader(p.data).readUTF();
                         if (id.length() <= 64) pl.refitAsk = id; // likewise
+                    }
+                    else if (p.type == Msg.RADAR_WATCH) {
+                        pl.radarWatch = p.data.length > 0 && p.data[0] != 0;
                     }
                     else if (p.type == Msg.REFIT_REQUEST) {
                         if (p.data.length <= 64 * 1024) pl.refitRequest = p.data; // the last one counts; the game thread reads it

@@ -129,7 +129,13 @@ and in a campaign friends can connect as soon as you load your save, while you a
    - **Up / Down** (Page Up / Page Down for big fleets) moves through the fleet. **F** picks the marked ship for
      the next battle; **Delete** drops your pick. Ships marked *flagship*, *mothballed*, *can't fly* or with
      another player's name can't be picked.
-   - **Tab** switches to **LAST BATTLE**: the host's after-action report (see "When the battle ends") and back.
+   - **Tab** switches to **RADAR**: the host's campaign radar, as their game shows it, updated every second
+     while you look. The host's fleet is the green one in the middle, with its sensor range as a dashed ring;
+     stars, planets, stations, jump points and fleets are drawn with the game's own map icons (hostile fleets
+     ringed in red). Point at anything to see what it is. The mouse wheel, **-** / **+** or the buttons zoom
+     out to 3,000, 6,000 or 12,000 from the host's fleet. Only what the host's sensors show is there.
+   - **Tab** again switches to **LAST BATTLE**: the host's after-action report (see "When the battle ends"), and
+     once more back to the fleet.
    - **PLAYERS** shows each player's round trip to the host (grey is fine, orange slow, red very slow). Under it,
      **CHAT**: click its line (or **Ctrl+Shift+C**), type, **Enter** sends, **Esc** stops typing; the mouse
      wheel scrolls back. Everyone in the game sees it, the host under their CO-OP panel.
@@ -253,7 +259,8 @@ start **Wingman: Join Game** instead. It does the same thing.
 | Battle (host) | Ctrl+Shift+K | Remove the player flying the targeted ship (any P number) |
 | Battle (host) | Ctrl+Shift+T | Take back the targeted ship |
 | Lobby (joiner, title screen) | Up / Down, F, Delete | Choose a ship in the host's fleet; pick it; drop your pick |
-| Lobby (joiner, title screen) | Tab | Switch between the fleet and the last battle's report |
+| Lobby (joiner, title screen) | Tab | Switch between the fleet, the host's radar and the last battle's report |
+| Lobby (joiner, title screen) | Mouse wheel, - / + | Radar page: zoom out and in |
 | Lobby (joiner, title screen) | R | Refit the ship you picked (while the host is docked at a market) |
 | Refit screen (joiner) | Mouse (keys also: Up/Down, Left/Right, Enter, Delete, B, S, Z, Ctrl+Enter) | Click a ring or tile, then a card; buttons for the rest; the wheel scrolls |
 | Campaign map (host) | **Ctrl+Shift+R**, then YES / NO (or A / D), T | Friends' refits: accept / deny; trust that friend |

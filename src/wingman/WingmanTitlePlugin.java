@@ -74,6 +74,10 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
 
     // ---- the pre-battle lobby (see CampaignLobby): the host's fleet, and the ship we pick from it ----
     private wingman.net.Roster roster;
+    /** The host's campaign radar as last sent (Msg.RADAR), when it came, and whether the host knows we are watching it. */
+    private wingman.net.RadarView radar;
+    private long radarAt, radarWatchAt;
+    private boolean radarWatchSent;
     private boolean lobbyOpen, lobbyShown, wasClickDown;
     /** What the corner window showed last frame (for clicks on it): one of the SHOWN_ values. */
     private int shown;
@@ -120,7 +124,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         },
         {
             "Click CO-OP, type the host's address and your name, press Enter. You are connected.",
-            "The LOBBY then fills the screen: the host's fleet (Up/Down, F picks the ship you want), who is here, and the last battle (Tab). F4 reopens it.",
+            "The LOBBY then fills the screen: the host's fleet (Up/Down, F picks the ship you want), who is here, the host's radar and the last battle (Tab). F4 reopens it.",
             "When the host's battle begins you are taken into it (Enter goes at once). Deploy the one stand-in ship.",
             "Step 1: choose your ship (your lobby pick, if deployed, is already yours). Step 2: Enter for ready.",
             "In the battle, Transfer Command (see Settings > Controls) on a friendly ship changes ship.",
@@ -273,6 +277,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     lobby.refit.saveDraft(); refitMember = ""; refitData = null; if (lobby.page == LobbyScreen.REFIT) lobby.page = LobbyScreen.FLEET;
                     sentMember = "";
                     WishView.forget();
+                    radar = null; radarAt = 0L; radarWatchSent = false;
                 }
                 lastState = state;
             }
@@ -378,6 +383,11 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     } catch (java.io.IOException e) { /* skipped */ }
                 } else if (p.type == Msg.OFFICER_LEVEL) { // our linked officer can level up: the skills offered
                     OfficerChoice.onMessage(p.data);
+                } else if (p.type == Msg.RADAR) { // the host's campaign radar, for the Radar page
+                    try {
+                        radar = wingman.net.RadarView.decode(p.data);
+                        radarAt = System.currentTimeMillis();
+                    } catch (java.io.IOException e) { /* a garbled one is skipped: the next one replaces it */ }
                 } else if (p.type == Msg.WISH_LIST) { // everyone's wish lists, for the wish list window
                     WishView.onList(p.data);
                 } else if (p.type == Msg.LOBBY) { // who else is there
@@ -480,6 +490,11 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     e.consume();
                     continue;
                 }
+                if (e.isMouseScrollEvent() && lobbyOpen && open && lobby.page == LobbyScreen.RADAR) { // the wheel zooms the radar
+                    if (e.getEventValue() > 0) lobby.radar.zoomIn(); else lobby.radar.zoomOut();
+                    e.consume();
+                    continue;
+                }
                 if (e.isMouseScrollEvent() && lobbyOpen && open && lobby.page == LobbyScreen.REFIT) { // the wheel scrolls the refit screen's lists
                     int dir = e.getEventValue();
                     if (lobby.refit.scroll(Style.mx(), Style.my(), dir)) e.consume();
@@ -516,7 +531,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                         int key = e.getEventValue();
                         char ch = e.getEventChar();
                         boolean ctrl = e.isCtrlDown(), shift = e.isShiftDown(), alt = e.isAltDown();
-                        if (lobby.page == LobbyScreen.REFIT || !ChatBox.joiner.key(key, ch, ctrl, shift, alt)) lobbyKey(key, ch, ctrl, shift); // the chat first, while typing
+                        if (lobby.page == LobbyScreen.REFIT || lobby.page == LobbyScreen.RADAR || !ChatBox.joiner.key(key, ch, ctrl, shift, alt)) lobbyKey(key, ch, ctrl, shift); // the chat first, while typing
                     }
                     e.consume();
                     continue;
@@ -622,7 +637,20 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         if (key == 19) { openRefit(); return; }                                         // R: refit the ship we picked
         if (key == 1) { lobbyOpen = false; return; }                                   // Esc: back to the panel
         if (key == 59) { helpPage = 0; return; }                                       // F1
-        if (key == 15) { lobby.page = lobby.page == LobbyScreen.FLEET ? LobbyScreen.REPORT : LobbyScreen.FLEET; return; } // Tab
+        if (key == 15) { // Tab: the fleet, the radar, the last battle
+            lobby.page = lobby.page == LobbyScreen.FLEET ? LobbyScreen.RADAR : lobby.page == LobbyScreen.RADAR ? LobbyScreen.REPORT : LobbyScreen.FLEET;
+            return;
+        }
+        if (lobby.page == LobbyScreen.RADAR) { // the radar page: zoom, or join the host's battle; the fleet's keys wait for its page
+            if (key == 12 || key == 74) lobby.radar.zoomOut();                         // -
+            else if (key == 13 || key == 78) lobby.radar.zoomIn();                     // + (=)
+            else if (Panel.isEnter(key) && ((roster != null && roster.hostState == 1) || !hostLine.isEmpty() || autoJoinAt != 0)) {
+                autoJoinAt = 0;
+                leftOnPurpose = false;
+                join();
+            }
+            return;
+        }
         if (n > 0 && key == 200) lobbyAt = (lobbyAt + n - 1) % n;
         else if (n > 0 && key == 208) lobbyAt = (lobbyAt + 1) % n;
         else if (key == 201) lobbyAt = Math.max(0, lobbyAt - page);                   // Page Up
@@ -730,6 +758,20 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         return "CAPITAL_SHIP".equals(hullSize) ? "capital" : hullSize.toLowerCase();
     }
 
+    /**
+     * Tell the host whether we are looking at the Radar page (Msg.RADAR_WATCH), so it sends its radar only then.
+     * Said again every few seconds while we look, in case the host missed it (it forgets when a battle starts).
+     */
+    private void watchRadar(boolean on) {
+        Conn c = ClientLink.get().getConn();
+        if (c == null || ClientLink.get().getState() != ClientLink.State.CONNECTED) { radarWatchSent = false; return; }
+        long now = System.currentTimeMillis();
+        if (on == radarWatchSent && !(on && now - radarWatchAt > 5000L)) return;
+        c.send(Msg.RADAR_WATCH, new byte[] { (byte) (on ? 1 : 0) });
+        radarWatchSent = on;
+        radarWatchAt = now;
+    }
+
     /** What the lobby screen shows this frame. */
     private LobbyScreen.View lobbyView() {
         LobbyScreen.View v = new LobbyScreen.View();
@@ -757,6 +799,8 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         v.refitMarket = roster == null ? "" : roster.refitMarket;
         v.refitOpen = !refitMember.isEmpty();
         v.refitData = refitData;
+        v.radar = radar;
+        v.radarAge = radar == null ? -1L : System.currentTimeMillis() - radarAt;
         return v;
     }
 
@@ -817,6 +861,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     private void join() {
         String problem;
         try {
+            watchRadar(false); // off to the battle: the host stops sending the radar
             problem = TitleLauncher.start("wingman_join");
         } catch (Throwable t) { // includes "no such method": the game's internals differ from the version this was built for
             problem = String.valueOf(t);
@@ -1110,6 +1155,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
 
             // The lobby as a screen of its own, with the game's menu moved aside (other pages draw over it).
             boolean full = screenUp && open && lobbyOpen && state == ClientLink.State.CONNECTED;
+            watchRadar(full && lobby.page == LobbyScreen.RADAR);
             if (!screenUp) { TitleMenu.show(); screen.clear(); }
             boolean click = down && !wasClickDown;
             float mx = Style.mx(), my = Style.my();
