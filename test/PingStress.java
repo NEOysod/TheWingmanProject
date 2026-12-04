@@ -48,6 +48,7 @@ public class PingStress {
     public static void main(String[] a) throws Exception {
         long oneWay = Long.parseLong(a[0]); double rate = Double.parseDouble(a[1]); int queueKB = Integer.parseInt(a[2]);
         double loss = Double.parseDouble(a[3]) / 100; int ships = Integer.parseInt(a[4]), missiles = Integer.parseInt(a[5]); int secs = Integer.parseInt(a[6]); int keyEvery = a.length > 7 ? Integer.parseInt(a[7]) : 0;
+        boolean controlling = a.length > 8 && a[8].equals("fly"); boolean viaTcp = a.length > 9 && a[9].equals("tcp");
         int port = 25311;
         HostSession host = HostSession.getOrStart(port, 4, 30, "Host", NetTest.MODS, HostSession.MOD_CHECK_CONTENT);
         final int tunnel = port + 7;
@@ -67,9 +68,9 @@ public class PingStress {
         } });
         inT.setDaemon(true); outT.setDaemon(true); inT.start(); outT.start();
 
-        ClientLink.udpOnly = true;
+        ClientLink.udpOnly = !viaTcp;
         ClientLink link = ClientLink.get();
-        link.connect("127.0.0.1", tunnel, "Far", NetTest.MODS, "", "");
+        link.connect("127.0.0.1", viaTcp ? port : tunnel, "Far", NetTest.MODS, "", "");
         long end = System.currentTimeMillis() + 15000;
         while (System.currentTimeMillis() < end && !link.describeUdp().contains("UDP open")) {
             host.pump(); Conn lc = link.getConn(); if (lc != null) while (lc.poll() != null) {} Thread.sleep(10);
@@ -78,6 +79,7 @@ public class PingStress {
         for (HostSession.Player p : host.getPlayers()) p.needsSync = false;
         Snapshot cs = NetTest.battle(ships, missiles, 3);
         Random noise = new Random(11);
+        InputState ctl = new InputState(); long nextCtl = System.currentTimeMillis();
         SnapshotCodec.Decoder wd = new SnapshotCodec.Decoder();
         long start = System.currentTimeMillis(), nextFrame = start, nextPrint = start + 1000, nextChat = start;
         int tick = cs.tick, got = 0, byConn = 0; long gotBytes = 0;
@@ -92,6 +94,10 @@ public class PingStress {
                 host.pump();
                 host.broadcastUpdate(cs);
             }
+            if (controlling && now >= nextCtl) {
+                nextCtl += 16; ctl.seq++; ctl.flags = (ctl.seq / 30) % 2 == 0 ? InputState.ACCEL : InputState.ACCEL | InputState.FIRE; ctl.facing = (ctl.seq * 3) % 360; ctl.mouseX = ctl.seq; 
+                link.sendControls(ctl.encode(), wd.ackEpoch(), wd.ackTick());
+            }
             if (now >= nextChat) { nextChat += 200; for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, new byte[300]); } // a few KB/s of reliable messages
             Conn lc = link.getConn();
             if (lc == null) break;
@@ -103,7 +109,7 @@ public class PingStress {
                 nextPrint += 1000;
                 if (keyEvery > 0 && ((now - start) / 1000) % keyEvery == 0) lc.send(Msg.NEED_KEY, Msg.EMPTY);
                 int r = link.rttMs(); worst = Math.max(worst, r);
-                System.out.println(String.format("%3ds rtt %5d  updates %3d/s (%4.0f KB/s) by conn %d  down: passed %d dropped %d maxQ %d ms  up: dropped %d  | %s",
+                System.out.println(String.format("%3ds" + (controlling ? " [by UDP " + link.controlsByUdp() + ", steady " + link.steady + "]" : "") + " rtt %5d  updates %3d/s (%4.0f KB/s) by conn %d  down: passed %d dropped %d maxQ %d ms  up: dropped %d  | %s",
                         (now - start) / 1000, r, got, gotBytes / 1024.0, byConn, down.passed, down.dropped, down.maxWait, up.dropped, lc.describeStream()));
                 for (HostSession.Player p : host.getPlayers()) System.out.println("      host end: " + p.conn.describeStream());
                 got = 0; gotBytes = 0; byConn = 0; down.maxWait = 0;
