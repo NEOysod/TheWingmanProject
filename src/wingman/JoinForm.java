@@ -10,7 +10,7 @@ import com.fs.starfarer.api.input.InputEventAPI;
  * Used on the title screen's Co-op panel and on the join screen inside the join mission.
  */
 final class JoinForm {
-    static final String FOOTER = "Enter: connect     Tab: next field     Ctrl+V: paste     Backspace: delete";
+    static final String FOOTER = "Enter: connect     Tab: next field     Ctrl+V: paste     Backspace: delete     Delete: clear the box";
 
     final StringBuilder address = new StringBuilder(), name = new StringBuilder(), password = new StringBuilder();
     int field;
@@ -113,15 +113,21 @@ final class JoinForm {
             } else if (key == 47 && e.isCtrlDown()) { // Ctrl+V
                 String clip = null;
                 try { clip = org.lwjgl.Sys.getClipboard(); } catch (Throwable t) { /* no clipboard access: type it */ }
-                for (int i = 0; clip != null && i < clip.length() && box.length() < max; i++) {
-                    if (allowed(clip.charAt(i), field)) box.append(clip.charAt(i));
-                }
+                paste(clip);
             } else {
                 char c = e.getEventChar();
                 if (allowed(c, field) && box.length() < max) box.append(c);
             }
         }
         return submit;
+    }
+
+    /** Adds what is pasted to the box being typed in (only the letters it takes). */
+    void paste(String clip) {
+        StringBuilder box = field == 0 ? address : field == 1 ? name : password;
+        int max = field == 0 ? 64 : field == 1 ? 20 : 32;
+        String t = clip == null ? "" : field == 0 ? clip.trim() : clip;
+        for (int i = 0; i < t.length() && box.length() < max; i++) if (allowed(t.charAt(i), field)) box.append(t.charAt(i));
     }
 
     private static boolean allowed(char c, int field) {

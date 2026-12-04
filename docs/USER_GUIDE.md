@@ -124,7 +124,7 @@ and in a campaign friends can connect as soon as you load your save, while you a
 
 1. On the title screen, click **CO-OP** in the top right corner.
 2. Type the **host's address** and **your name**, plus the **password** if the host set one. Tab moves
-   between boxes, Ctrl+V pastes. Press **Enter**.
+   between boxes, Ctrl+V pastes (or click PASTE ADDRESS; CLEAR ADDRESS empties the box). Press **Enter**.
    - It connects at once, so a wrong address, a wrong password or a mod mismatch shows up here.
    - What you typed is remembered for next time.
 3. **The lobby.** Once you are connected, the **CO-OP LOBBY** fills the screen (the game's menu steps aside):
@@ -244,6 +244,8 @@ start **Wingman: Join Game** instead. It does the same thing.
 | CO-OP panel | Esc during the countdown | Don't join this battle |
 | CO-OP panel | Tab / Up / Down | Next or previous box |
 | CO-OP panel | Ctrl+V | Paste |
+| CO-OP panel | F8 / F7 | Paste the address in place of what is there / clear the address |
+| CO-OP panel | Delete | Clear the box being typed in |
 | CO-OP panel | Delete | Clear the box |
 | CO-OP panel | F1 | How-to pages |
 | CO-OP panel | F2 | Mod compatibility report |

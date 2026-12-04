@@ -538,6 +538,21 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     codeNote = where == null ? "Copied. Paste it to the host." : "Couldn't use the clipboard: written to " + where + ".";
                     e.consume();
                 }
+                else if (e.getEventValue() == 65 && ClientLink.get().getState() != ClientLink.State.CONNECTING) { // F7: clear the address
+                    form.address.setLength(0);
+                    form.field = 0;
+                    form.status = "";
+                    e.consume();
+                }
+                else if (e.getEventValue() == 66 && ClientLink.get().getState() != ClientLink.State.CONNECTING) { // F8: the clipboard in place of the address
+                    String clip = Clip.paste();
+                    form.address.setLength(0);
+                    form.field = 0;
+                    form.paste(clip);
+                    form.status = clip.isEmpty() ? "Nothing on the clipboard to paste." : "";
+                    form.statusColor = Panel.WARN;
+                    e.consume();
+                }
                 else if (e.getEventValue() == 211 && ClientLink.get().getState() == ClientLink.State.CONNECTING) { // Delete (STOP): give up waiting
                     ClientLink.get().disconnect();
                     codeNote = "";
@@ -1025,9 +1040,11 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 connected ? Panel.Doc.button("LOBBY", 62, Style.ACCENT) : null,
                 own != null ? Panel.Doc.button("COPY MY CODE", 64, Panel.WARN) : null,
                 state == ClientLink.State.CONNECTING ? Panel.Doc.button("STOP", 211, Panel.BAD) : null,
+                state != ClientLink.State.CONNECTING ? Panel.Doc.button("PASTE ADDRESS", 66, Style.ACCENT) : null,
+                state != ClientLink.State.CONNECTING && form.address.length() > 0 ? Panel.Doc.button("CLEAR ADDRESS", 65, Style.ACCENT) : null,
                 Panel.Doc.button("HOW TO", 59, Style.ACCENT), Panel.Doc.button("MODS", 60, Style.ACCENT), Panel.Doc.button("SETTINGS", 61, Style.ACCENT));
         d.keys((canJoin ? "Enter: join the battle" : form.address.length() == 0 ? "Enter: save name" : "Enter: connect")
-                + "     Tab: next field     Ctrl+V: paste     F1: how to use     F2: mods     F3: settings     Esc: main menu");
+                + "     Tab: next field     Ctrl+V: paste     Delete: clear the box     F7: clear address     F8: paste address     F1: how to use     F2: mods     F3: settings     Esc: main menu");
         return d;
     }
 
