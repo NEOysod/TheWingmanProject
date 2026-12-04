@@ -68,6 +68,12 @@ public final class Conn {
     /** The connection by UDP alone this runs on, or null. */
     ReliableUdp.Stream udpStream() { return io instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) io : null; }
 
+    /**
+     * Runs on UDP alone: its datagrams are counted on the wire where they go out and come in (with their heads and
+     * any sent again), so not here as well. (Until Dec 4 counted twice: a joiner's log showed twice the real traffic.)
+     */
+    private final boolean datagrams;
+
     Conn(RawIO rawIo) { this(rawIo, MAX_FRAME, 0); }
 
     /**
@@ -76,6 +82,7 @@ public final class Conn {
      */
     Conn(RawIO rawIo, int maxFrameBytes, int maxMessagesPerSecond) {
         this.io = rawIo;
+        this.datagrams = rawIo instanceof ReliableUdp.Stream;
         this.maxFrame = maxFrameBytes;
         this.maxPerSecond = maxMessagesPerSecond;
 
@@ -211,14 +218,14 @@ public final class Conn {
                 if (inflater == null) {
                     n = io.read(rbuf, 0, rbuf.length);
                     if (n < 0) throw new IOException("closed");
-                    NetStats.wireIn(n);
+                    if (!datagrams) NetStats.wireIn(n);
                 } else {
                     n = 0;
                     while (n == 0) {
                         if (inflater.needsInput()) {
                             int c = io.read(zin, 0, zin.length);
                             if (c < 0) throw new IOException("closed");
-                            NetStats.wireIn(c);
+                            if (!datagrams) NetStats.wireIn(c);
                             inflater.input(zin, c);
                         }
                         n = inflater.output(rbuf);
@@ -269,12 +276,12 @@ public final class Conn {
 
     private void emit(byte[] b, int len) throws IOException {
         if (len <= 0) return;
-        if (deflater == null) { io.write(b, 0, len); NetStats.wireOut(len); return; }
+        if (deflater == null) { io.write(b, 0, len); if (!datagrams) NetStats.wireOut(len); return; }
         deflater.input(b, len);
         int n;
         do {
             n = deflater.output(zout);
-            if (n > 0) { io.write(zout, 0, n); NetStats.wireOut(n); }
+            if (n > 0) { io.write(zout, 0, n); if (!datagrams) NetStats.wireOut(n); }
         } while (n == zout.length);
     }
 
