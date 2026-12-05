@@ -2177,8 +2177,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     // real a moment ago was then put back on that old guess in the next, forward again in the one
                     // after: every ship flicking between the host's position and an old guess, many times a
                     // second (Dec 6). A guess never replaces something newer this PC already has: the ship is
-                    // carried on from its newest real state instead (the smoothing does that by itself).
-                    if (st.carried && pp.target != null && !pp.target.carried && snap.hostTime - pp.realStateAt < 1f && snap.hostTime >= pp.realStateAt) {
+                    // carried on from its newest real state instead (the smoothing does that by itself). Each guess
+                    // says which real state it is built on (basis): one built on that very state (the host left the
+                    // ship out because the guess is right) is taken as before.
+                    if (st.carried && st.basis < pp.realStateAt - 0.0005f && snap.hostTime >= pp.realStateAt) {
                         oldGuessesSkipped++;
                         continue;
                     }
@@ -2187,8 +2189,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     pp.target = st;
                     if ((st.flags & Snapshot.F_RETREATING) != 0 && st.netId != ownId && !pp.module) retreatLikeHost(pp);
                     pp.targetAt = now;
-                    pp.track.push(snap.hostTime, st.x, st.y, st.vx, st.vy, clampAcc(st.ax, st.vx, st.vy), clampAcc(st.ay, st.vx, st.vy),
-                            st.facing, st.angVel, st.angAcc);
+                    // (acceleration measured by the track from the states it holds, as the host's Budget does: see Guess)
+                    pp.track.push(snap.hostTime, st.x, st.y, st.vx, st.vy, Float.NaN, Float.NaN, st.facing, st.angVel, st.angAcc);
                     if (st.weaponAngles != null) {
                         noteTurrets(pp, st.weaponAngles, snap.hostTime, now);
                         pp.angles = st.weaponAngles;
@@ -2212,7 +2214,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 for (Snapshot.MissileState ms : snap.missiles) {
                     MissilePuppet mp = missiles.get(ms.id);
                     if (mp == null) continue;
-                    if (ms.carried && mp.target != null && !mp.target.carried && snap.hostTime - mp.realStateAt < 1f && snap.hostTime >= mp.realStateAt) {
+                    if (ms.carried && ms.basis < mp.realStateAt - 0.0005f && snap.hostTime >= mp.realStateAt) {
                         oldGuessesSkipped++;
                         continue; // (as for ships, above)
                     }
@@ -2220,7 +2222,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     noteMissileMotion(mp, ms, snap.hostTime, now);
                     mp.target = ms;
                     mp.targetAt = now;
-                    mp.track.push(snap.hostTime, ms.x, ms.y, ms.vx, ms.vy, ms.ax, ms.ay, ms.facing, ms.angVel, ms.angAcc);
+                    mp.track.push(snap.hostTime, ms.x, ms.y, ms.vx, ms.vy, Float.NaN, Float.NaN, ms.facing, ms.angVel, ms.angAcc);
                 }
                 bufferClock.update(clock, snap.hostTime);
                 hostPaused = snap.paused;

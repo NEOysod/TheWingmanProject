@@ -42,6 +42,12 @@ public final class Snapshot {
          * not always (the bandwidth limit left it out): never a measure of how the ship really moved.
          */
         public boolean carried;
+        /**
+         * Joiner only, with carried: the host time of the real state this guess is built on (the last update that
+         * sent the ship for real, among those this one is built on). A joiner holding a newer real state than that
+         * has better than this guess (Dec 6: at a round trip of 300 ms, each update is built on one 300 ms old).
+         */
+        public float basis = -1f;
         public float hull = 1f; // 0..1
         public float cr = 1f;   // combat readiness 0..1, sent in half-percent steps
         public float flux, hardFlux;
@@ -105,8 +111,9 @@ public final class Snapshot {
         public float angVel;
         /** How fast its speed and turn rate were changing (see ShipState.ax). */
         public float ax, ay, angAcc;
-        /** Joiner only: the unpacker's guess, not news (see ShipState.carried). */
+        /** Joiner only: the unpacker's guess, not news (see ShipState.carried); built on the real state of this host time. */
         public boolean carried;
+        public float basis = -1f;
         public int flags;
         /** How long the missile has been flying on the host, in seconds. Its fuel runs by this clock, not the joiner's. */
         public float flightTime;

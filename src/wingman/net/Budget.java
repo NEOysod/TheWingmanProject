@@ -172,21 +172,24 @@ public final class Budget {
         if (Float.isNaN(tokens)) tokens = cap;
         tokens = Math.min(cap, tokens + limit * dt);
         // everything gains priority; what is in this update is noted
+        // How far off the player's copy now is: as the joiner shows it, carried on from the newest real state it
+        // was sent (see Guess; the joiner no longer lets an older guess over that), not from the update the next
+        // one is built on, a round trip old (Dec 6).
         for (Snapshot.ShipState st : s.ships) {
-            float off = enc.heldOff(builtOn, false, st.netId, s.hostTime, st.x, st.y);
-            entry(ships, st.netId)[0] += weight(off, st.x, st.y, st.exact ? 100f : 3f, st.firing != 0L);
+            float[] p = entry(ships, st.netId);
+            p[0] += weight(shownOff(p, st.x, st.y, s.hostTime, 1f), st.x, st.y, st.exact ? 100f : 3f, st.firing != 0L);
         }
         for (Snapshot.MissileState m : s.missiles) {
-            float off = enc.heldOff(builtOn, true, m.id, s.hostTime, m.x, m.y);
-            entry(missiles, m.id)[0] += weight(off, m.x, m.y, 1f, false);
+            float[] p = entry(missiles, m.id);
+            p[0] += weight(shownOff(p, m.x, m.y, s.hostTime, 2f), m.x, m.y, 1f, false);
         }
         if (enc.lastKey || full.length <= tokens) {
             // (owed for at most a second: an update in full may be made again each frame while the last one is on
             // its way and not sent at all (HostSession, connected by UDP alone); counting each one left the player
             // owing minutes, every update after cut to one entity)
             tokens = Math.max(-limit, tokens - full.length);
-            for (Snapshot.ShipState st : s.ships) { sent(ships, st.netId); left(ships, st.netId); }
-            for (Snapshot.MissileState m : s.missiles) { sent(missiles, m.id); left(missiles, m.id); }
+            for (Snapshot.ShipState st : s.ships) { sent(ships, st.netId); left(ships, st.netId); note(ships.get(st.netId), st.x, st.y, st.vx, st.vy, s.hostTime); }
+            for (Snapshot.MissileState m : s.missiles) { sent(missiles, m.id); left(missiles, m.id); note(missiles.get(m.id), m.x, m.y, m.vx, m.vy, s.hostTime); }
             tidy(s);
             return full;
         }
@@ -217,8 +220,8 @@ public final class Budget {
             float got = Math.max(2f, (smaller.length - 24f) / taken);
             perEntity = perEntity > 0 ? perEntity * 0.7f + got * 0.3f : got;
         }
-        for (Snapshot.ShipState st : cutDown.ships) sent(ships, st.netId);
-        for (Snapshot.MissileState m : cutDown.missiles) sent(missiles, m.id);
+        for (Snapshot.ShipState st : cutDown.ships) { sent(ships, st.netId); note(ships.get(st.netId), st.x, st.y, st.vx, st.vy, s.hostTime); }
+        for (Snapshot.MissileState m : cutDown.missiles) { sent(missiles, m.id); note(missiles.get(m.id), m.x, m.y, m.vx, m.vy, s.hostTime); }
         for (Snapshot.ShipState st : s.ships) left(ships, st.netId);
         for (Snapshot.MissileState m : s.missiles) left(missiles, m.id);
         cut++;
@@ -231,10 +234,33 @@ public final class Budget {
         return o instanceof Snapshot.ShipState ? ships.get(((Snapshot.ShipState) o).netId)[0] : missiles.get(((Snapshot.MissileState) o).id)[0];
     }
 
+    // per entity: [0] priority, [1] updates left out in a row, [2..8] the newest real state sent: x, y, vx, vy,
+    // ax, ay (measured as the joiner's track measures it), host time (-1: none)
     private static float[] entry(Map<Integer, float[]> m, int id) {
         float[] p = m.get(id);
-        if (p == null) { p = new float[2]; m.put(id, p); }
+        if (p == null) { p = new float[9]; p[8] = -1f; m.put(id, p); }
         return p;
+    }
+
+    private final float[] g = new float[4];
+
+    /** How far from (x, y) the joiner's copy is at host time t, carried on from the newest real state sent; -1: none sent. */
+    private float shownOff(float[] p, float x, float y, float t, float maxAge) {
+        if (p[8] < 0f) return -1f;
+        float age = Math.max(0f, Math.min(maxAge, t - p[8]));
+        Guess.carry(p[4], p[5], p[6], p[7], age, GUESS_ACC_REACH, g);
+        float dx = p[2] + g[0] - x, dy = p[3] + g[1] - y;
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    /** The joiner's ship smoothing carries acceleration on for this long (its ACC_REACH). */
+    static final float GUESS_ACC_REACH = 0.25f;
+
+    private static void note(float[] p, float x, float y, float vx, float vy, float t) {
+        float dt = p[8] < 0f ? -1f : t - p[8];
+        if (dt > 0.01f && dt <= 0.5f) { p[6] = Guess.blend(p[6], (vx - p[4]) / dt, vx, vy); p[7] = Guess.blend(p[7], (vy - p[5]) / dt, vx, vy); }
+        else if (dt != 0f) { p[6] = 0f; p[7] = 0f; }
+        p[2] = x; p[3] = y; p[4] = vx; p[5] = vy; p[8] = t;
     }
 
     private static void sent(Map<Integer, float[]> m, int id) { float[] p = m.get(id); p[0] = 0f; p[1] = -1f; }

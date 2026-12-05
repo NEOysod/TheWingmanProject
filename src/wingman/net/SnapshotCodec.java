@@ -290,6 +290,12 @@ public final class SnapshotCodec {
     /** What one ship stands at after an update: its numbers, its turret angles, its running shot totals. */
     private static final class Rec {
         int[] f;
+        /**
+         * The host time of the update that last sent this thing for real; a carried record keeps its source's.
+         * Never sent: both ends work it out alike. The joiner uses it to tell a guess built on an older real state
+         * than one it already holds (see Snapshot.ShipState.basis).
+         */
+        float realAt;
         short[] angles;
         byte[] totals;
     }
@@ -300,6 +306,13 @@ public final class SnapshotCodec {
         float time;
         final Map<Integer, Rec> ships = new HashMap<Integer, Rec>();
         final Map<Integer, int[]> missiles = new HashMap<Integer, int[]>();
+        /** As Rec.realAt, for missiles (absent: sent for real in this update). */
+        final Map<Integer, Float> missileReal = new HashMap<Integer, Float>();
+    }
+
+    private static float missileRealAt(State s, Integer id) {
+        Float f = s.missileReal.get(id);
+        return f == null ? s.time : f;
     }
 
     /** How many updates back both ends remember (about a second's worth at 60 a second). */
@@ -399,6 +412,7 @@ public final class SnapshotCodec {
         r.f[SHIP_Q] = was.f[SHIP_Q] + 1;
         r.angles = was.angles;
         r.totals = was.totals;
+        r.realAt = was.realAt;
         return r;
     }
 
@@ -573,6 +587,7 @@ public final class SnapshotCodec {
                 now.angles = packShorts(out, st.weaponAngles, 254, was == null ? null : was.angles);
                 now.totals = packBytes(out, st.shotTotals, 64, was == null ? null : was.totals);
                 now.f[SHIP_Q] = 0;
+                now.realAt = next.time;
                 next.ships.put(id, now);
                 out = out0;
             }
@@ -604,6 +619,7 @@ public final class SnapshotCodec {
                     }
                     if (near) {
                         next.missiles.put(id, carryMissile(was, dt, guess));
+                        next.missileReal.put(id, missileRealAt(base, id));
                         carried++;
                         continue;
                     }
@@ -641,7 +657,7 @@ public final class SnapshotCodec {
                 for (Map.Entry<Integer, int[]> e : base.missiles.entrySet()) {
                     if (next.missiles.containsKey(e.getKey())) continue;
                     int[] kept = carryMissile(e.getValue(), dt, guess);
-                    if (kept != null) next.missiles.put(e.getKey(), kept);
+                    if (kept != null) { next.missiles.put(e.getKey(), kept); next.missileReal.put(e.getKey(), missileRealAt(base, e.getKey())); }
                 }
             }
             out.writeVarInt(good);
@@ -782,6 +798,7 @@ public final class SnapshotCodec {
                     }
                 }
                 now.f[SHIP_Q] = 0;
+                now.realAt = snap.hostTime;
                 next.ships.put(id, now);
                 snap.ships.add(st);
             }
@@ -796,6 +813,7 @@ public final class SnapshotCodec {
                     shipFrom(kept.f, st);
                     st.weaponAngles = kept.angles;
                     st.carried = true;
+                    st.basis = kept.realAt;
                     snap.ships.add(st);
                 }
             }
@@ -825,10 +843,12 @@ public final class SnapshotCodec {
                     int[] kept = carryMissile(e.getValue(), dt, guess);
                     if (kept == null) continue;
                     next.missiles.put(e.getKey(), kept);
+                    next.missileReal.put(e.getKey(), missileRealAt(base, e.getKey()));
                     Snapshot.MissileState m = new Snapshot.MissileState();
                     m.id = e.getKey();
                     missileFrom(kept, m);
                     m.carried = true;
+                    m.basis = missileRealAt(base, e.getKey());
                     snap.missiles.add(m);
                 }
             }

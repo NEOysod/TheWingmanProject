@@ -69,6 +69,20 @@ public final class Smoother {
                 if (hostTime < t[head]) return;
                 count--; head = (head + N - 1) % N; // the same moment again: the newer figures win
             }
+            // NaN acceleration: measured here, from the speed change since the state before (half the new measure,
+            // half the old), the way the host's Budget measures it from what it sent (see Guess), so both ends
+            // guess alike.
+            if (Float.isNaN(pax) || Float.isNaN(pay)) {
+                float mx2 = 0f, my2 = 0f;
+                if (count > 0) {
+                    float dt = hostTime - t[head];
+                    if (dt > 0.01f && dt <= 0.5f) {
+                        mx2 = Guess.blend(ax[head], (pvx - vx[head]) / dt, pvx, pvy);
+                        my2 = Guess.blend(ay[head], (pvy - vy[head]) / dt, pvx, pvy);
+                    }
+                }
+                pax = mx2; pay = my2;
+            }
             head = (head + 1) % N;
             if (count < N) count++;
             t[head] = hostTime; x[head] = px; y[head] = py; vx[head] = pvx; vy[head] = pvy;
@@ -103,15 +117,18 @@ public final class Smoother {
             jumpedNow = !Float.isNaN(jumpAt) && t[n] >= jumpAt;
             if (jumpedNow) jumpAt = Float.NaN;
             float age = Math.max(interpolate ? -maxAge : 0f, Math.min(maxAge, r - t[n]));
-            float aa = noAcc || age < 0f ? 0f : Math.min(age, accReach);
             float ta = noTurnAcc || age < 0f ? 0f : Math.min(age, accReach);
-            mx = x[n] + (vx[n] + 0.5f * ax[n] * aa) * age;
-            my = y[n] + (vy[n] + 0.5f * ay[n] * aa) * age;
-            mvx = vx[n] + ax[n] * aa;
-            mvy = vy[n] + ay[n] * aa;
+            if (noAcc || age <= 0f) {
+                mx = x[n] + vx[n] * age; my = y[n] + vy[n] * age; mvx = vx[n]; mvy = vy[n];
+            } else {
+                Guess.carry(vx[n], vy[n], ax[n], ay[n], age, accReach, g);
+                mx = x[n] + g[0]; my = y[n] + g[1]; mvx = g[2]; mvy = g[3];
+            }
             mf = f[n] + (w[n] + 0.5f * wa[n] * ta) * age;
             mw = w[n] + wa[n] * ta;
         }
+
+        private final float[] g = new float[4];
 
         /** Where to show the copy this frame, after follow(). */
         public float sx, sy, sf;
