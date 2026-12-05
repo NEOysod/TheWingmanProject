@@ -2,7 +2,7 @@
 
 ## Next (on the test branch)
 
-Protocol 68: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
+Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
 - **A link whose delay swings (it fills up, then drains) no longer leaves the battle jumping to and fro.**
   - **Battle speed:** a joiner runs its copy at the host's pace. That pace was judged from when updates arrived, so
@@ -29,6 +29,11 @@ Protocol 68: everyone needs this build (0.9.4-beta and earlier test builds can't
 - **What hull mods and skills really do.** Hovering a hull mod (fitted, in the add list, or on the lobby's ship card) or an officer's skill (on the ship card, or a level-up card) now shows, under its description, what it changes on that ship: each number before and after, green for better and red for worse, worked out by the game on a copy of the ship with its officer. Hull mods also show their S-mod effect as the game words it, and what building them in would add; skills show their effects per level and what elite adds. What only acts in battle, and the host's fleet-wide skills, can't be seen this way; the pop-up says so.
 - **Hull mod icons on the ship card.** The lobby's ship card shows the ship's hull mods as icons (S-mods framed in gold, d-mods in red) instead of a list of names.
 - **Updates by UDP are compressed too** (each on its own; by TCP they always were, with the connection). In a big battle about 13% smaller on the benchmark, more where many states repeat. Only to joiners whose Wingman reads them (they say so when UDP opens); the host's traffic line notes how much smaller they came out.
+- **Connections by UDP alone (codes, playit) no longer choke on the battle's many small messages.** Behind every bad session since shot fates, effects and the rest were added: Zyrith's log showed 19 KB waiting for 32 s with almost nothing in flight, 31,000 packets sent again, the ping at 4 s and missiles waiting.
+  - Every small message the game writes (a hit, a launch, a shot fate: tens of bytes, 100+ a second in a battle) went out as a packet of its own, and the connection lets a number of packets, not bytes, travel at once: 20 of them carried 1-2 KB a round trip. Now small writes waiting to go are packed into full packets, as TCP does (which is why Radmin, by TCP, suffered less). Nothing waits for packing: a message goes at once whenever there is room.
+  - A packet was taken for lost after the round trip plus as little as nothing (the 200 ms floor was for the whole time, under the 300 ms round trip): on a steady link, any wobble sent hundreds again. Now it is the round trip plus at least 200 ms, as Linux's TCP.
+  - The messages that may be lost (shot fates, hits seen, effects, asteroids) now go by the UDP side road, like the updates, one datagram each (compressed), not on the connection where they held up what must arrive. Bigger ones (over 1150 bytes) still go on the connection.
+  - "Waiting" now means the oldest waiting message's age; it was the time since the queue last stood empty, so a queue that never emptied read as 32 s and every droppable message was skipped.
 - **The battle's speed no longer swings 83% to 110% and back.** The host tells joiners how fast its battle really runs, twice a second; that message could be dropped whenever the connection was backed up, and the joiner then judged from when updates arrived, over half a second, moving 70% of the way each time. Now it is never dropped, and when judging from arrivals the joiner looks over two seconds and moves a third of the way.
 - **The joiner's log names the host's Wingman build** (in the UDP part of the traffic line), and says if it is older or newer than its own. Hosts from before this build don't say.
 - **UDP-only connections (codes, playit): hits, launches and the ping no longer back up behind lost packets.** In a battle with Zyrith (300 ms away, joined by code) the ping climbed to 10 s, missiles wouldn't fire and everything but movement stopped answering, while updates by UDP arrived fine.

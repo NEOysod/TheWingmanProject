@@ -450,6 +450,17 @@ public class NetTest {
                     Conn.Packet tp; while ((tp = link.getConn().poll()) != null) if (tp.type == Msg.SNAPSHOT_D) byStream++;
                     byte[] u; while ((u = link.pollUpdate()) != null) { if (u[0] == 1) keysByUdp++; if (od.decode(u) != null) link.ack(od.ackEpoch(), od.ackTick()); }
                 }
+                {   // messages that may be lost (shot fates, effects) go by the side road too (protocol 69)
+                    long before = Udp.extrasSent;
+                    host.broadcastDroppable(Msg.VISUALS, new byte[] { 1, 2, 3 });
+                    boolean gotExtra = false;
+                    long until = System.currentTimeMillis() + 2000;
+                    while (!gotExtra && System.currentTimeMillis() < until) {
+                        Conn.Packet q; while ((q = link.getConn().poll()) != null) if (q.type == Msg.VISUALS && q.data.length == 3 && q.data[2] == 3) gotExtra = true;
+                        Thread.sleep(10);
+                    }
+                    check("a message that may be lost goes by the UDP side road and arrives as if on the connection", gotExtra && Udp.extrasSent > before);
+                }
                 check("connected by UDP alone, updates in full go by UDP as well, asked for or not (" + keysByUdp + " by UDP, " + byStream + " by the stream; " + host.describeUpdates() + ")",
                         keysByUdp >= 2 && byStream == 0);
             }

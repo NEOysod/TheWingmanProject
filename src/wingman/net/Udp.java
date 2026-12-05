@@ -49,6 +49,17 @@ public final class Udp {
      * bigger in a big battle.
      */
     static final int UPDATE_Z = 3;
+    /**
+     * Host to joiner (protocol 69): one of the messages that may be lost (shot fates, hits seen, effects,
+     * asteroids), whole in one datagram, after the header its type byte, then the message (compressed if EXTRA_Z).
+     * They came on the connection until now, and a battle's hundred-plus a second backed it up for what must
+     * arrive (hits, launches, the ping); a lost one is just lost, as when the connection skipped it.
+     */
+    static final int EXTRA = 6, EXTRA_Z = 7;
+    /** The largest message sent so (bytes); a bigger one goes on the connection as before. */
+    static final int EXTRA_MAX = 1150;
+    /** Messages sent so, for tests and the log. */
+    public static volatile long extrasSent;
     /** The most data in one datagram. Kept well under what any ordinary link (or a VPN on top of one) passes whole. */
     static final int PIECE = 1100;
     private static final int HEAD = 9;
@@ -251,6 +262,27 @@ public final class Udp {
         }
 
         /** Send one update to one player, in as many pieces as it needs. Never blocks. */
+        /** Sends a message that may be lost by UDP; false if it can't go so (too big, no address), to go as before. */
+        boolean extra(HostSession.Player p, byte type, byte[] data) {
+            Object where = p.udpAddress;
+            if (!(where instanceof SocketAddress) || closed || data.length > EXTRA_MAX) return false;
+            int kind = EXTRA;
+            byte[] body = data;
+            if (p.udpZip && data.length > 64) {
+                byte[] z = zipped(data);
+                if (z != null && z.length < data.length) { body = z; kind = EXTRA_Z; }
+            }
+            byte[] b = new byte[HEAD + 1 + body.length];
+            putLong(b, 0, p.token);
+            b[8] = (byte) kind;
+            b[HEAD] = type;
+            System.arraycopy(body, 0, b, HEAD + 1, body.length);
+            queue(new DatagramPacket(b, b.length, (SocketAddress) where));
+            NetStats.sent(type, b.length);
+            extrasSent++;
+            return true;
+        }
+
         void update(HostSession.Player p, int tick, byte[] data) {
             Object where = p.udpAddress;
             if (!(where instanceof SocketAddress) || closed) return;
@@ -396,6 +428,12 @@ public final class Udp {
             int kind = buf[8];
             if (kind == PONG) {
                 if (!up) { up = true; conn.send(Msg.UDP_READY, new byte[] { 1 }); } // (1: compressed updates are read here)
+            } else if ((kind == EXTRA || kind == EXTRA_Z) && len > HEAD) {
+                byte type = buf[HEAD];
+                byte[] body = new byte[len - HEAD - 1];
+                System.arraycopy(buf, HEAD + 1, body, 0, body.length);
+                if (kind == EXTRA_Z) { body = unzip(body); if (body == null) return; }
+                conn.deliver(type, body);
             } else if ((kind == UPDATE || kind == UPDATE_Z) && len >= HEAD + PIECE_HEAD) {
                 boolean z = kind == UPDATE_Z;
                 piecesIn++;

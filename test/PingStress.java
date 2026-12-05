@@ -99,7 +99,12 @@ public class PingStress {
                 nextCtl += 16; ctl.seq++; ctl.flags = (ctl.seq / 30) % 2 == 0 ? InputState.ACCEL : InputState.ACCEL | InputState.FIRE; ctl.facing = (ctl.seq * 3) % 360; ctl.mouseX = ctl.seq; 
                 link.sendControls(ctl.encode(), wd.ackEpoch(), wd.ackTick());
             }
-            if (now >= nextChat) { nextChat += 50; byte[] junk = new byte[reliableKB * 1024 / 20]; noise.nextBytes(junk); for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, junk); } // reliable messages
+            if (now >= nextChat) { // reliable messages: reliableKB a second, in messages of msgBytes (hits, launches: ~100-300 bytes)
+                int every = Integer.getInteger("msgEveryMs", 50); // (the game sends a few each frame: 16 ms)
+                nextChat += every;
+                int total = reliableKB * 1024 * every / 1000, size = Math.max(8, Integer.getInteger("msgBytes", total));
+                for (int sent = 0; sent < total; sent += size) { byte[] junk = new byte[size]; noise.nextBytes(junk); for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, junk); }
+            }
             Conn lc = link.getConn();
             if (lc == null) break;
             Conn.Packet tp;

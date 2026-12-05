@@ -82,6 +82,8 @@ public final class ReliableUdp {
         // sending (under 'this')
         private static final class Seg { final int seq; final byte[] data; long sentAt; int sends; long rto; boolean sacked; Seg(int s, byte[] d) { seq = s; data = d; } }
         private final ArrayDeque<byte[]> unsent = new ArrayDeque<byte[]>();
+        /** When each waiting segment's first bytes were written (merged ones keep the oldest). */
+        private final ArrayDeque<Long> unsentAt = new ArrayDeque<Long>();
         private int unsentBytes;
         private final TreeMap<Integer, Seg> inFlight = new TreeMap<Integer, Seg>();
         private int nextSeq, inFlightBytes;
@@ -184,12 +186,30 @@ public final class ReliableUdp {
                     try { wait(100); } catch (InterruptedException e) { throw new IOException("interrupted"); }
                 }
                 if (closed) throw new IOException("closed: " + closeReason);
-                for (int at = 0; at < len; at += SEGMENT) {
+                // Small writes are packed together while they wait (as TCP does): the window counts packets, and the
+                // game writes a few dozen bytes at a time, 100+ times a second in a battle (hits, launches, shot
+                // fates). One packet each, a window of 20 carried 1-2 KB a round trip, and everything backed up
+                // for tens of seconds (Dec 5, Zyrith: 19 KB waiting 32 s with almost nothing in flight).
+                int at = 0;
+                byte[] last = unsent.peekLast();
+                if (last != null && last.length < SEGMENT) {
+                    int n = Math.min(SEGMENT - last.length, len);
+                    byte[] merged = new byte[last.length + n];
+                    System.arraycopy(last, 0, merged, 0, last.length);
+                    System.arraycopy(b, off, merged, last.length, n);
+                    unsent.pollLast();
+                    unsent.addLast(merged);
+                    unsentBytes += n;
+                    at = n;
+                }
+                for (; at < len; at += SEGMENT) {
                     int n = Math.min(SEGMENT, len - at);
                     byte[] seg = new byte[n];
                     System.arraycopy(b, off + at, seg, 0, n);
-                    if (unsent.isEmpty()) unsentSince = System.currentTimeMillis();
+                    long t = System.currentTimeMillis();
+                    if (unsent.isEmpty()) unsentSince = t;
                     unsent.add(seg);
+                    unsentAt.add(t);
                     unsentBytes += n;
                 }
                 pump(System.currentTimeMillis());
@@ -311,7 +331,11 @@ public final class ReliableUdp {
             }
         }
 
-        private long rto() { return srtt < 0 ? 1000 : Math.max(RTO_MIN, Math.min(RTO_MAX, (long) (srtt + 4 * rttvar))); }
+        // The round trip plus at least 200 ms (as Linux's TCP: srtt + max(4 x variation, 200 ms)). Until Dec 5 the
+        // 200 ms was a floor for the whole, under a 300 ms round trip already: on a steady link the variation is
+        // small, and any wobble (a burst of updates ahead in a router) set off timeouts for packets that were only
+        // late, sent again by the hundred (Zyrith's log: 31,000 sent again) on a road already busy.
+        private long rto() { return srtt < 0 ? 1000 : Math.min(RTO_MAX + (long) srtt, (long) (srtt + Math.max(4 * rttvar, RTO_MIN))); }
 
         private void cut(long now) {
             if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
@@ -334,7 +358,7 @@ public final class ReliableUdp {
         private void resend(Seg s, long now, boolean backOff) {
             s.sends++;
             s.sentAt = now;
-            s.rto = backOff ? Math.min(RTO_MAX, Math.max(rto(), s.rto * 2)) : rto();
+            s.rto = backOff ? Math.min(Math.max(RTO_MAX, rto()), Math.max(rto(), s.rto * 2)) : rto();
             retransmits++;
             byte[] d = head(DATA, s.seq, s.data.length);
             System.arraycopy(s.data, 0, d, HEAD, s.data.length);
@@ -354,7 +378,11 @@ public final class ReliableUdp {
             while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {
                 byte[] data = unsent.poll();
                 unsentBytes -= data.length;
-                if (unsent.isEmpty()) unsentSince = 0;
+                unsentAt.poll();
+                // (the oldest still waiting; until Dec 5 when the queue last went from empty, so a queue that never
+                // emptied read as "waiting 32 s" and every droppable message was skipped as backed up)
+                Long next = unsentAt.peek();
+                unsentSince = next == null ? 0 : next;
                 Seg s = new Seg(nextSeq++, data);
                 s.sends = 1;
                 s.sentAt = now;

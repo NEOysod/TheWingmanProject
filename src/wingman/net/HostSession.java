@@ -804,9 +804,12 @@ public final class HostSession {
     public boolean broadcastDroppable(byte type, byte[] data) {
         boolean all = true;
         boolean looks = type == Msg.VISUALS || type == Msg.ASTEROIDS; // only for the eye: left out while a link fills up
+        boolean byUdp = type != Msg.SNAPSHOT && type != Msg.SNAPSHOT_D && udpHost != null;
         for (Player p : players) {
             if (p.needsSync) continue;
-
+            // by the UDP side road where it is open (protocol 69): these may be lost, and on the connection a
+            // battle's hundred-plus a second held up what must arrive
+            if (byUdp && p.udp && p.udpReady && udpHost.extra(p, type, data)) continue;
             if (!p.conn.sendDroppable(type, data)) all = false;
         }
         return all;
