@@ -118,6 +118,9 @@ public final class Udp {
                 long train = Math.max(20, trainLast - trainFirst);
                 rate = (int) Math.min(Integer.MAX_VALUE, (long) trainBytes * 1000L / train);
                 windowProbe = false;
+                queuedMs = q; bytesPerSecond = rate;
+                windowStart = now; windowLeast = Long.MAX_VALUE; windowBytes = 0;
+                return new int[] { q, -Math.max(1, rate) }; // (negative: a line test's rate, told apart from the windows around it)
             }
             queuedMs = q; bytesPerSecond = rate;
             if (q > worstQueuedMs) worstQueuedMs = q;

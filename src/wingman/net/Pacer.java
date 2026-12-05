@@ -53,7 +53,11 @@ public final class Pacer {
 
     /** The joiner's report came (network thread). */
     void reported(int q, int rate) {
-        if (System.currentTimeMillis() < probeUntil) probeBest = rate > 0 ? rate : probeBest; // the train so far, measured whole: the latest is the best (also when no update is going out to take it in)
+        if (rate < 0) { // a line test's train, measured whole so far (also when no update is going out to take it in)
+            // (Dec 6: any window's rate was taken while the test ran, the idle ones after the train too: "tested at 1 KB/s")
+            if (System.currentTimeMillis() < probeUntil) probeBest = -rate;
+            return;
+        }
         queuedMs = Math.max(0, q); arriving = Math.max(0, rate); reportedAt = System.currentTimeMillis(); fresh = true;
     }
     private volatile boolean fresh;
