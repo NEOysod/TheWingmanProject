@@ -461,6 +461,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
 
     private void step(float amount) throws Exception {
         clock += amount;
+        frameAmount = amount;
         notePause();
         int jumpsBefore = bufferClock.jumps;
         bufferClock.advance(clock);
@@ -650,6 +651,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + (roundTrip >= 0f ? "; round trip " + Math.round(roundTrip * 1000f) + " ms" : "")
                         + (staleWindow > 0 ? "; " + takeStale() + " updates older than one already in passed over" : "")
                         + (oldGuessesSkipped > 0 ? "; " + takeSkipped() + " old guesses not put over newer real positions" : "")
+                        + stallReport()
                         + "; point defense pointed at its own target " + aimsUsed + " gun-frames, by the host's angle " + aimsDeclined
                         + controlChanges() + ownBrief() + "; " + ClientLink.get().describeUdp());
                 aimsUsed = 0;
@@ -686,7 +688,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 fastBursts = 0; fastJumps = 0; fastSpins = 0; missileBursts = 0; missileJumps = 0; shotsCaughtUp = 0; localShoves = 0; ownKnocks = 0; ownHostKnocks.taken = 0;
             }
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
-                    + " ms later than the promptest ones (over " + lateN + " updates)" + (staleWindow > 0 ? "; " + takeStale() + " older than one already in, passed over" : ""));
+                    + " ms later than the promptest ones (over " + lateN + " updates)" + (staleWindow > 0 ? "; " + takeStale() + " older than one already in, passed over" : "")
+                    + (oldGuessesSkipped > 0 ? "; " + takeSkipped() + " old guesses not put over newer real positions" : "") + stallReport());
             if (bufferedFrames > 0) Dbg.info(WingmanClientPlugin.class, "Wingman jitter buffer: other ships shown " + Math.round(1000f * bufferClock.delay)
                     + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived"
                     + (bufferClock.queued() >= 0.15f ? "; updates now come " + Math.round(1000f * bufferClock.queued()) + " ms later than at their promptest this battle (waiting in a queue on the way, most likely: the road carries less than is sent)" : ""));
@@ -5340,7 +5343,25 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private boolean tlBegun;
 
     /** The host time this PC is showing other ships at (what the buffer or the plain guess-on aims for). */
-    float showingHostTime() { return cfg != null && cfg.jitterBuffer ? bufferClock.showing(clock) : clock - gapMin; }
+    float showingHostTime() { return shipShow(); }
+
+    /** The plain aim before ShowClock: the jitter buffer's moment, or the newest updates' time. */
+    private float showAim() { return cfg != null && cfg.jitterBuffer ? bufferClock.showing(clock) : clock - gapMin; }
+
+    private final Smoother.ShowClock shipClock = new Smoother.ShowClock(), missileClock = new Smoother.ShowClock();
+    private float frameAmount, shipClockAt = Float.NaN, missileClockAt = Float.NaN;
+
+    /** The host moment others' ships are shown at this frame (see Smoother.ShowClock), worked out once a frame. */
+    private float shipShow() {
+        if (shipClockAt != clock) { shipClockAt = clock; shipClock.step(showAim(), newestHostTime, frameAmount); }
+        return shipClock.shown;
+    }
+
+    /** As shipShow, for missiles (never the jitter buffer's moment: a missile's end is the host's hit, not delayed). */
+    private float missileShow() {
+        if (missileClockAt != clock) { missileClockAt = clock; missileClock.step(clock - gapMin, newestHostTime, frameAmount); }
+        return missileClock.shown;
+    }
 
     /** The battle timeline (setting recordTimeline), joiner side: where each ship was shown, 10 a second. */
     private void recordTimeline() {
@@ -5416,6 +5437,16 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /** An event in the timeline (a snap, a pace change, a gap in updates), at the host time shown. */
     void timelineEvent(String what) {
         if (Timeline.on(this)) Timeline.line().append("E ").append(Timeline.ms(showingHostTime())).append(' ').append(what).append('\n');
+    }
+
+    /** For the log: what the shown-moment clock did since last asked (see Smoother.ShowClock). */
+    private String stallReport() {
+        Smoother.ShowClock c = shipClock;
+        if (c.heldFrames + c.catchFrames + c.resets == 0) return "";
+        String r = "; other ships held at most a quarter second past the newest update for " + c.heldFrames + " frames (updates late), caught up smoothly over "
+                + c.catchFrames + " frames (furthest behind " + Math.round(c.worstBehind * 1000f) + " ms)" + (c.resets > 0 ? ", " + c.resets + " steps too large to smooth made at once" : "");
+        c.heldFrames = 0; c.catchFrames = 0; c.resets = 0; c.worstBehind = 0f;
+        return r;
     }
 
     private int takeSkipped() { int n = oldGuessesSkipped; oldGuessesSkipped = 0; return n; }
@@ -5833,7 +5864,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // fades (see Smoother). The game moves it at the model's speed in between.
             boolean buffered = cfg.jitterBuffer;
             Smoother.Track tr = pp.track;
-            tr.sample(buffered ? bufferClock.showing(clock) : clock - gapMin, buffered, 1f, ACC_REACH, surging, spinning);
+            // (interpolating always: the shown moment may be behind the newest update, catching up after a stall)
+            tr.sample(shipShow(), true, 1f, ACC_REACH, surging, spinning);
             float fromX = loc.x, fromY = loc.y;
             tr.quickTurn = spinning;
             boolean leapt = tr.follow(loc.x, loc.y, ship.getFacing(), amount, tr.jumpedNow);
@@ -5841,7 +5873,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             loc.set(tr.sx, tr.sy);
             if (leapt && tr.jumpedNow) teleportTrail(pp, fromX - loc.x, fromY - loc.y);
             if (leapt && Timeline.on(this)) timelineEvent("snap " + pp.netId + " " + Math.round(Math.hypot(fromX - loc.x, fromY - loc.y)));
-            ship.getVelocity().set(tr.mvx, tr.mvy);
+            ship.getVelocity().set(tr.mvx * shipClock.slope, tr.mvy * shipClock.slope);
             smoothed = true;
             if (buffered) { bufferedFrames++; if (tr.between) bufferedBetween++; }
         } else {
@@ -5875,7 +5907,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // turns with its ship
         } else if (smoothed) {
             ship.setFacing(pp.track.sf);
-            ship.setAngularVelocity(pp.track.mw);
+            ship.setAngularVelocity(pp.track.mw * shipClock.slope);
         } else if (!own) {
             float turn = shortestTurn(ship.getFacing(), tf);
             float turnTol = (1.5f + Math.abs(t.angVel) * 0.05f) * slack;
@@ -6070,14 +6102,14 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // Smooth corrections (see Smoother). Never the jitter buffer: a missile's end is the host's hit, which
             // is not delayed, so a delayed missile would vanish short of its target.
             Smoother.Track tr = mp.track;
-            tr.sample(clock - gapMin, false, 2f, ACC_REACH, surging, spinning);
+            tr.sample(missileShow(), true, 2f, ACC_REACH, surging, spinning);
             tr.quickTurn = spinning;
             tr.follow(loc.x, loc.y, m.getFacing(), amount, tr.jumpedNow);
             mp.jumped = false;
             loc.set(tr.sx, tr.sy);
-            m.getVelocity().set(tr.mvx, tr.mvy);
+            m.getVelocity().set(tr.mvx * missileClock.slope, tr.mvy * missileClock.slope);
             m.setFacing(tr.sf);
-            m.setAngularVelocity(tr.mw);
+            m.setAngularVelocity(tr.mw * missileClock.slope);
         } else {
             float dx = tx - loc.x, dy = ty - loc.y;
             // Carried by its own flight at the host's speed; position corrected only beyond a tolerance, as for ships.

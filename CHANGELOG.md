@@ -4,6 +4,17 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **A stall on the road no longer sends ships flying off and snapping back.** When updates stopped for a second or
+  two (a road holding everything up, then delivering it in one burst), others' ships were guessed on for up to a
+  second at their last speed, then put straight to the burst's news in one frame. Now:
+  - Nothing is shown more than a quarter of a second past the newest update: ships coast to a halt there, where
+    the guess is still good.
+  - When the shown moment is behind where it should be (after a stall, or when the link's delay falls) it runs
+    faster, up to 4 times, through the updates that arrived, and slower when the delay rises: ships slide into
+    place instead of jumping. Only a change of over 3 s is still made at once.
+  - Test (a 1.5 s stall, a ship circling at 250 units a second): the worst one-frame move was 133 units, now 16
+    (its own motion at 4x). With updates arriving steadily nothing changes.
+  - The joiner's log says how often ("other ships held ... for N frames, caught up smoothly over N frames").
 - **Ships no longer flicker between the host's position and an old guess in busy fights at high ping.** Each update
   is built on the last one the joiner confirmed, a round trip old. In a busy fight only some ships fit in each
   update, and a ship left out arrives "carried": guessed on from that round-trip-old update (from the last time

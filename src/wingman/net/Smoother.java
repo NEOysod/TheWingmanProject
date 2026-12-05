@@ -35,9 +35,63 @@ public final class Smoother {
     /** An offset bigger than this is not faded but dropped (the ship is put straight on the model). */
     public static final float SNAP = 500f;
 
+    /**
+     * Which host moment others' ships are shown at, frame by frame (Dec 6), on top of the plain aim ({@code target}:
+     * the jitter buffer's moment, or the newest updates' time):
+     *
+     * Stall: when updates stop coming (a road holding everything up for a second or two, then delivering it in one
+     * burst), copies were guessed on for up to a second at their last speed, then pulled straight to the burst's
+     * news: everything flew off and snapped back. Now nothing is shown more than AHEAD past the newest update: the
+     * shown moment slows to a stop over EASE more, so copies coast to a halt where the guess is still good.
+     *
+     * Catch-up: when the shown moment is behind where it should be (after a stall, or the link's delay falling),
+     * it runs faster, 1 + behind/CATCH times (at most MAX_RATE), through the updates that arrived; ahead of it (the
+     * link's delay rising), slower, at least MIN_RATE. Until now a change of either kind was made in one step: every
+     * copy jumped. Only beyond RESET is it still one step.
+     *
+     * {@code slope}: how fast the shown moment ran this frame against the battle's own time; copies' speeds are
+     * multiplied by it, so the game moves them as the shown moment does.
+     */
+    public static final class ShowClock {
+        public static final float AHEAD = 0.25f, EASE = 0.15f, CATCH = 0.4f, MAX_RATE = 4f, MIN_RATE = 0.5f, RESET = 3f;
+        public float shown = Float.NaN, slope = 1f;
+        /** For the log: frames held by a stall, frames run fast or slow to catch up, steps made at once. */
+        public int heldFrames, catchFrames, resets;
+        /** The most the shown moment has been behind (s), since asked. */
+        public float worstBehind;
+
+        public float step(float target, float newest, float amount) {
+            if (!(amount > 0f)) { slope = 1f; return Float.isNaN(shown) ? target : shown; } // paused
+            if (Float.isNaN(shown) || Math.abs(target - shown) > RESET) {
+                if (!Float.isNaN(shown)) resets++;
+                shown = target; slope = 1f;
+                return shown;
+            }
+            float behind = target - shown;
+            if (behind > worstBehind) worstBehind = behind;
+            float rate = Math.max(MIN_RATE, Math.min(MAX_RATE, 1f + behind / CATCH));
+            if (Math.abs(rate - 1f) > 0.05f) catchFrames++;
+            float next = shown + amount * rate;
+            if (rate > 1f && next > target) next = target;      // caught up: not past it
+            if (rate < 1f && next < target) next = target;
+            // never further than AHEAD (and a little) past the newest update: a stall slows it to a stop
+            if (newest > -100f) {
+                float over = shown - newest;
+                if (over > AHEAD) {
+                    float k = Math.max(0f, 1f - (over - AHEAD) / EASE);
+                    next = shown + (next - shown) * k;
+                    heldFrames++;
+                }
+            }
+            slope = Math.max(0f, (next - shown) / amount);
+            shown = next;
+            return shown;
+        }
+    }
+
     /** One copy's recent host states and its error offset. */
     public static final class Track {
-        static final int N = 10;
+        static final int N = 64; // (10 until Dec 6: a third of a second; a catch-up after a stall plays the updates through)
         // ring of host states: time, x, y, vx, vy, ax, ay, facing, turn rate, turn acceleration
         private final float[] t = new float[N], x = new float[N], y = new float[N], vx = new float[N], vy = new float[N],
                 ax = new float[N], ay = new float[N], f = new float[N], w = new float[N], wa = new float[N];
