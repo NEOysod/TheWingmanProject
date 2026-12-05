@@ -111,6 +111,8 @@ public final class HostSession {
         public int udpFallbacks, keysSent, updatesByUdp, updatesByTcp;
         /** Sizes this player's updates by UDP to what the road to them carries. */
         public final Pacer pacer = new Pacer();
+        /** This battle's line test sent (see settling). */
+        public boolean probed;
         /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
         long udpKeyAt;
         int udpKeyTick = -1, udpKeysHeld, udpStalls;
@@ -1046,6 +1048,30 @@ public final class HostSession {
         }
         return sb.length() == 0 ? null : sb.toString();
     }
+
+    /**
+     * Line tests (see Udp.PROBE), during the ready check: each joiner whose connection has caught up (nothing
+     * waiting to go) and whose UDP side road is open gets one burst of filler, once a battle. Returns true while
+     * any is still to be sent or measured, or any joiner's connection still has data waiting (what the battle
+     * start sent them: ships, fleets, descriptions), so the host can hold the start until it has all arrived.
+     */
+    public boolean settling() {
+        boolean busy = false;
+        long now = System.currentTimeMillis();
+        for (Player p : players) {
+            if (p.needsSync) { busy = true; continue; }
+            if (p.conn.waitingMs() > 300) { busy = true; continue; }
+            if (!p.probed && Conn.udp && udpHost != null && !(p.udpReady && p.udpAddress != null)) { busy = true; continue; } // (its UDP side road not open yet)
+            if (!p.probed && p.udpReady && p.udpAddress != null && udpHost != null && Conn.udp) {
+                p.probed = true;
+                if (udpHost.probe(p, PROBE_BYTES)) { p.pacer.probed(now); busy = true; }
+            } else if (p.pacer.testing()) busy = true;
+        }
+        return busy;
+    }
+
+    /** A line test's size: at 300 KB/s and over, two thirds of a second or less; on a slow road a few seconds. */
+    static final int PROBE_BYTES = 200 * 1024;
 
     /** How long to wait for an update in full sent by UDP to be acknowledged before sending another (ms). */
     static long keyWait(int rttMs) { return rttMs < 0 ? 1000 : Math.max(400, Math.min(2000, rttMs + 250)); }

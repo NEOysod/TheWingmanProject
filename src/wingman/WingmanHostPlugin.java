@@ -174,6 +174,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
 
     // Ready check: 0 = waiting for the host's own deployment, 1 = holding the battle paused, 2 = battle running.
     private int readyPhase = 2;
+    private long settlingSince;
+    private boolean settleNoted, enterHeld;
     private Lobby lobby = new Lobby();
     private long lastLobbyMillis;
     private boolean enterPressed, forcePressed, waitNoted;
@@ -520,6 +522,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (objectives != null) p.conn.send(Msg.OBJECTIVES, objectives);
             p.conn.send(Msg.ASSIGN, Msg.twoInts(p.claimSeq, p.shipNetId));
             p.needsSync = false;
+            p.probed = readyPhase == 2; // (a line test before the start only: never once the battle runs)
             fullNext = true;
             environment.resendAsteroids();
         }
@@ -775,7 +778,26 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         }
         if (readyPhase == 1) {
             if (!engine.isPaused()) engine.setPaused(true);
-            boolean go = forcePressed || (enterPressed && lobby.allReady());
+            // Before starting, everything the start sent each joiner must have arrived, and each road been tested
+            // (see HostSession.settling), so the battle doesn't begin with a backlog and a guess at the road.
+            // Never held more than 20 s for it; Ctrl+Enter starts at once as ever.
+            boolean settling = session.settling();
+            if (settling && settlingSince == 0) settlingSince = System.currentTimeMillis();
+            if (!settling) settlingSince = 0;
+            boolean settled = !settling || System.currentTimeMillis() - settlingSince > 20000;
+            boolean go = forcePressed || (enterPressed && lobby.allReady() && settled);
+            if (enterPressed && lobby.allReady() && !settled && !settleNoted) {
+                settleNoted = true;
+                Ui.say(engine, "Co-op: the battle starts once what was sent to your friends has arrived (a few seconds). Ctrl+Enter: start now.");
+            }
+            if (!go && enterPressed && lobby.allReady()) enterHeld = true; // (starts by itself once settled)
+            if (enterHeld && lobby.allReady() && settled) go = true;
+            if (go) {
+                enterHeld = false;
+                for (HostSession.Player p : session.getPlayers()) Global.getLogger(WingmanHostPlugin.class).info("Wingman: before the start, " + p.name
+                        + "'s road tested at " + (p.pacer.tested() > 0 ? p.pacer.tested() / 1024 + " KB/s" : "nothing (no UDP side road, or no answer)")
+                        + "; messages waiting for them: " + p.conn.waitingMs() + " ms");
+            }
             if (go) {
                 readyPhase = 2;
                 engine.setPaused(false);

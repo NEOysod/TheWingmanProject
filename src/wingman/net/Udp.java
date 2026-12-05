@@ -56,6 +56,13 @@ public final class Udp {
      * arrive (hits, launches, the ping); a lost one is just lost, as when the connection skipped it.
      */
     static final int EXTRA = 6, EXTRA_Z = 7;
+    /**
+     * Host to joiner (protocol 69): a burst of filler, sent during the ready check, before the battle starts. As it
+     * crosses the narrowest part of the road it is spread out to that part's speed; the joiner measures it like the
+     * update pieces (Road: the host's send time after the header) and reports it, and the host's Pacer starts the
+     * battle with updates already sized to the road, instead of finding out from a queue in the first seconds.
+     */
+    static final int PROBE = 8;
     /** The largest message sent so (bytes); a bigger one goes on the connection as before. */
     static final int EXTRA_MAX = 1150;
     /** Messages sent so, for tests and the log. */
@@ -80,6 +87,17 @@ public final class Udp {
         public volatile int queuedMs, bytesPerSecond, worstQueuedMs;
 
         /** A piece of len bytes arrived at now (this clock), sent at sentAt (the host's, ms, wrapped to an int). */
+        /** A line test's piece (see PROBE): its window's rate is taken over the span the train took to arrive. */
+        public void probeArrived(long now, int sentAt, int len) {
+            if (trainLast == 0 || now - trainLast > 1000) { trainFirst = now; trainBytes = 0; } // (a new train: the whole of it is measured, across windows)
+            windowProbe = true;
+            trainLast = now; trainBytes += len;
+            arrived(now, sentAt, len);
+        }
+        private boolean windowProbe;
+        private long trainFirst, trainLast;
+        private int trainBytes;
+
         public void arrived(long now, int sentAt, int len) {
             long d = (int) now - sentAt; // (wraps alike on both: the difference holds)
             if (floor != Long.MAX_VALUE && now - floorAt >= 5000) { floor += (now - floorAt) / 5000; floorAt = now; } // (the clocks drift apart a little: let the least come up, 1 ms in 5 s)
@@ -96,6 +114,11 @@ public final class Udp {
             long span = Math.max(1, now - windowStart);
             int q = windowLeast == Long.MAX_VALUE || floor == Long.MAX_VALUE ? 0 : (int) Math.max(0, Math.min(60000, windowLeast - floor));
             int rate = (int) Math.min(Integer.MAX_VALUE, windowBytes * 1000L / span);
+            if (windowProbe) { // the train's own rate: over the time it took to arrive, not the window's (a quick one fits in a fraction)
+                long train = Math.max(20, trainLast - trainFirst);
+                rate = (int) Math.min(Integer.MAX_VALUE, (long) trainBytes * 1000L / train);
+                windowProbe = false;
+            }
             queuedMs = q; bytesPerSecond = rate;
             if (q > worstQueuedMs) worstQueuedMs = q;
             windowStart = now; windowLeast = Long.MAX_VALUE; windowBytes = 0;
@@ -262,6 +285,21 @@ public final class Udp {
         }
 
         /** Send one update to one player, in as many pieces as it needs. Never blocks. */
+        /** Sends a burst of filler of about this many bytes (see PROBE). False if it can't go. */
+        boolean probe(HostSession.Player p, int bytes) {
+            Object where = p.udpAddress;
+            if (!(where instanceof SocketAddress) || closed) return false;
+            int now = (int) System.currentTimeMillis();
+            for (int sent = 0; sent < bytes; sent += 1100) {
+                byte[] b = new byte[1100];
+                putLong(b, 0, p.token);
+                b[8] = (byte) PROBE;
+                putInt(b, HEAD, now);
+                queueFirst(new DatagramPacket(b, b.length, (SocketAddress) where));
+            }
+            return true;
+        }
+
         /** Sends a message that may be lost by UDP; false if it can't go so (too big, no address), to go as before. */
         boolean extra(HostSession.Player p, byte type, byte[] data) {
             Object where = p.udpAddress;
@@ -359,7 +397,7 @@ public final class Udp {
             this.socket = null;
             st.side = new ReliableUdp.SideRoad() {
                 public void datagram(byte[] b, int len) { if (!closed) handle(b, len); }
-                public void tick() { if (!closed && !Client.this.conn.isClosed()) hello(); }
+                public void tick() { if (!closed && !Client.this.conn.isClosed()) { hello(); report(); } }
             };
         }
 
@@ -410,7 +448,7 @@ public final class Udp {
                 try {
                     hello();
                     d.setLength(buf.length);
-                    try { socket.receive(d); } catch (SocketTimeoutException e) { continue; }
+                    try { socket.receive(d); } catch (SocketTimeoutException e) { report(); continue; } // (a window closes when no more come: a short line test)
                     handle(buf, d.getLength());
                 } catch (IOException e) {
                     if (closed) return;
@@ -428,6 +466,9 @@ public final class Udp {
             int kind = buf[8];
             if (kind == PONG) {
                 if (!up) { up = true; conn.send(Msg.UDP_READY, new byte[] { 1 }); } // (1: compressed updates are read here)
+            } else if (kind == PROBE && len >= HEAD + 4) {
+                road.probeArrived(System.currentTimeMillis(), getInt(buf, HEAD), len);
+                report();
             } else if ((kind == EXTRA || kind == EXTRA_Z) && len > HEAD) {
                 byte type = buf[HEAD];
                 byte[] body = new byte[len - HEAD - 1];

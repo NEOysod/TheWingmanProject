@@ -78,6 +78,17 @@ public class PingStress {
         }
         System.out.println("connected: " + link.how + "; " + link.describeUdp());
         for (HostSession.Player p : host.getPlayers()) p.needsSync = false;
+        if (Boolean.getBoolean("ready")) { // the ready check: wait for the road test (and anything waiting) before the battle
+            long rs = System.currentTimeMillis();
+            host.pump();
+            while (host.settling() && System.currentTimeMillis() - rs < 20000) {
+                host.pump(); Conn lc = link.getConn(); if (lc != null) while (lc.poll() != null) {}
+                while (link.pollUpdate() != null) {}
+                for (HostSession.Player p : host.getPlayers()) p.pacer.step(System.currentTimeMillis(), 0f, p.conn.rttMs(), p.conn.streamBytesOut());
+                Thread.sleep(20);
+            }
+            for (HostSession.Player p : host.getPlayers()) System.out.println("ready check took " + (System.currentTimeMillis() - rs) + " ms; road tested at " + p.pacer.tested() / 1024 + " KB/s");
+        }
         Snapshot cs = NetTest.battle(ships, missiles, 3);
         Random noise = new Random(11);
         InputState ctl = new InputState(); long nextCtl = System.currentTimeMillis();

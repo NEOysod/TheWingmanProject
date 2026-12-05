@@ -52,7 +52,10 @@ public final class Pacer {
     private volatile float wireRate = -1f, ratio = -1f;
 
     /** The joiner's report came (network thread). */
-    void reported(int q, int rate) { queuedMs = Math.max(0, q); arriving = Math.max(0, rate); reportedAt = System.currentTimeMillis(); fresh = true; }
+    void reported(int q, int rate) {
+        if (System.currentTimeMillis() < probeUntil) probeBest = rate > 0 ? rate : probeBest; // the train so far, measured whole: the latest is the best (also when no update is going out to take it in)
+        queuedMs = Math.max(0, q); arriving = Math.max(0, rate); reportedAt = System.currentTimeMillis(); fresh = true;
+    }
     private volatile boolean fresh;
 
     /** Game thread, each update: takes in a new report if any. need: what the battle's updates need (bytes a second). */
@@ -70,8 +73,38 @@ public final class Pacer {
         step(now, queuedMs, arriving, need, rttMs);
     }
 
+    /** A line test (Udp PROBE) went out now: what arrives over the next seconds is the road's speed. */
+    void probed(long now) { probeUntil = now + 4000; probeBest = 0; }
+    private long probeUntil;
+    private int probeBest;
+    /** The road's speed as the last line test found it (wire bytes a second; 0: none yet). For the log. */
+    public volatile int tested;
+    /** As tested, or what the test is finding so far. */
+    public int tested() { return tested > 0 ? tested : probeBest; }
+    /** True while a line test's results are still coming in. */
+    public boolean testing() { return System.currentTimeMillis() < probeUntil; }
+
     /** As above with the report given (tests). */
     public void step(long now, int q, int rate, float need, int rttMs) {
+        if (now < probeUntil) {
+            // the filler arriving in a train: its rate is the road's (never mind the queue it makes, before the battle)
+            fresh = false;
+            return;
+        }
+        if (probeBest > 0) {
+            tested = probeBest;
+            carries = probeBest;
+            probeBest = 0;
+            cutAt = now;
+            seeded = true;
+        }
+        // Started with the road's speed known: if the battle needs more than it carries, updates are sized to it
+        // from the first second, not after a queue has built (a few seconds of a ping in the thousands).
+        if (seeded && limit == 0 && need > 0) {
+            seeded = false;
+            float raw = ratio > 0 ? ratio : 1f;
+            if (need > road() * raw) { limit = Math.max(FLOOR, (int) (forUpdates(0.9f) * raw)); cuts++; }
+        }
         if (q > worstMs) worstMs = q;
         over = q > ON_MS ? Math.max(over + 1, q > 2 * ON_MS ? 2 : 0) : 0; // (a long queue at once: no need to wait for a second report)
         float raw = ratio > 0 ? ratio : 1f;
@@ -102,6 +135,7 @@ public final class Pacer {
     }
 
     private int carries, queuedAtCut;
+    private boolean seeded;
     private long streamAt, streamWas;
     private float streamRate = -1f;
     /** What the road carries in all, as last seen while queued (update pieces arriving + the stream beside them). */

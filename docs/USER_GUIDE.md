@@ -103,7 +103,9 @@ and in a campaign friends can connect as soon as you load your save, while you a
 5. **Start a battle.** Deploy the ships your friends picked if you want them to have them. After you deploy,
    the battle waits while everyone **chooses a ship** and then on the **ready check**. Your panel shows each
    player as loading, choosing a ship, or flying one and ready or not. Press **Enter** (or click it on the panel)
-   to start once everyone is ready, or **Ctrl+Enter** to start without waiting.
+   to start once everyone is ready, or **Ctrl+Enter** to start without waiting. After Enter the battle may wait a
+   few seconds more (never over 20): until everything the start sent your friends has arrived, and each one's
+   connection has been tested, so the battle starts with updates sized to what it carries.
 
 **What only the host can do**
 - Give fleet orders. Joiners see them but cannot give any.
