@@ -78,7 +78,7 @@ public final class SnapshotCodec {
     }
 
     private static void shipFields(Snapshot.ShipState s, int[] f) {
-        f[0] = s.flags & 0x1F;
+        f[0] = s.flags & Snapshot.FLAG_MASK;
         f[1] = pos(s.x);
         f[2] = pos(s.y);
         f[3] = Snapshot.packFacing(s.facing);
@@ -98,7 +98,7 @@ public final class SnapshotCodec {
     }
 
     private static void shipFrom(int[] f, Snapshot.ShipState s) {
-        s.flags = f[0] & 0x1F;
+        s.flags = f[0] & Snapshot.FLAG_MASK;
         s.x = f[1] / POS;
         s.y = f[2] / POS;
         s.facing = Snapshot.unpackFacing(f[3]);

@@ -1815,6 +1815,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (flux.isVenting()) st.flags |= Snapshot.F_VENTING;
             if (s.getSystem() != null && s.getSystem().isActive()) st.flags |= Snapshot.F_SYSTEM;
             if (s.isPhased()) st.flags |= Snapshot.F_PHASED;
+            if (s.isRetreating()) st.flags |= Snapshot.F_RETREATING;
             // Both systems, stage by stage, so a joiner's copy switches its own on and off at the same moments
             // and whatever script the system has runs there on the host's timing.
             try {

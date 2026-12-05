@@ -14,6 +14,14 @@ import java.util.List;
  */
 public final class Snapshot {
     public static final int F_DEFENSE = 1, F_OVERLOADED = 2, F_VENTING = 4, F_SYSTEM = 8, F_PHASED = 16;
+    /**
+     * Retreating on the host (Dec 6). A joiner's game keeps a ship that isn't retreating inside the map; an enemy
+     * leaving by the top edge was held back there and put forward by every update, to and fro by up to 1,100
+     * units. Earlier builds read only the bits under 32, so they simply don't see this one.
+     */
+    public static final int F_RETREATING = 64;
+    /** The flag bits that are carried (F_SHOTS, 32, is the plain encoder's own). */
+    static final int FLAG_MASK = 0x1F | F_RETREATING;
     /** On the wire only: a list of shot counts follows the firing bits. */
     private static final int F_SHOTS = 32;
 
@@ -234,7 +242,7 @@ public final class Snapshot {
                 boolean counted = s.shots != null && s.shots.length >= 2;
                 w.out.writeVarInt(s.netId);
                 w.out.writeByte(parts);
-                w.out.writeByte((s.flags & 0x1F) | (counted ? F_SHOTS : 0));
+                w.out.writeByte((s.flags & FLAG_MASK) | (counted ? F_SHOTS : 0));
                 w.out.writeFloat(s.x);
                 w.out.writeFloat(s.y);
                 w.out.writeShort(packFacing(s.facing));
@@ -305,7 +313,7 @@ public final class Snapshot {
             s.netId = in.readVarInt();
             int parts = in.readByte();
             int rawFlags = in.readByte();
-            s.flags = rawFlags & 0x1F;
+            s.flags = rawFlags & FLAG_MASK;
             s.x = in.readFloat();
             s.y = in.readFloat();
             s.facing = unpackFacing(in.readShort());

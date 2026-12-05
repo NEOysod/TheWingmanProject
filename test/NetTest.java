@@ -300,6 +300,15 @@ public class NetTest {
             check("changes are well under a third of the old size", deltaBytes / deltas < oldBytes / 300 / 3);
             check("a player who starts mid-battle, from an update in full, reads everything after it", lateOk);
             check("an update built on one that never arrived is refused, and one in full puts it right", gapNull && healed);
+            {   // a ship retreating on the host says so (both encoders), and other flags are kept as they were
+                Snapshot rs = new Snapshot(); rs.hostTime = 5f;
+                Snapshot.ShipState rr = new Snapshot.ShipState(); rr.netId = 7; rr.x = 100f; rr.y = 9900f; rr.vy = 600f; rr.hull = 1f;
+                rr.flags = Snapshot.F_RETREATING | Snapshot.F_DEFENSE; rs.ships.add(rr);
+                SnapshotCodec.Encoder re = new SnapshotCodec.Encoder(); SnapshotCodec.Decoder rd = new SnapshotCodec.Decoder();
+                Snapshot got1 = rd.decode(re.encode(rs, -1));
+                Snapshot got2 = Snapshot.decode(rs.encode());
+                check("a retreating ship's flag reaches the joiner (compact and plain)", got1.ships.get(0).flags == rr.flags && got2.ships.get(0).flags == rr.flags);
+            }
             {   // things that simply carry on cost almost nothing
                 SnapshotCodec.Encoder pe = new SnapshotCodec.Encoder(); SnapshotCodec.Decoder pd = new SnapshotCodec.Decoder();
                 Snapshot ps = new Snapshot();

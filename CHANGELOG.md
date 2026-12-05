@@ -4,7 +4,14 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
-- **Ships moved by a mod's script no longer jitter on joiners.** A ship a script moves (drones held in formation,
+- **Enemies fleeing off the map's edge no longer lurch about on joiners.** A joiner's game keeps a ship that isn't
+  retreating inside the map, and its copy of a retreating enemy wasn't marked as retreating: an enemy leaving by
+  the top edge at 600 units a second was held back there and put forward by every update, to and fro by up to
+  1,100 units. (The Dec 6 timelines, host and joiner lined up: inside the map the joiner's copies were within
+  15 units of the host's ships nine times in ten; every large error was a ship at or past the edge.) The host
+  now marks retreating ships in its updates, and the joiner's copy retreats too; one that leaves the map here a
+  moment before the host says so is not rebuilt. Earlier builds ignore the mark, so this needs no new protocol.
+- **Ships moved by a mod's script** (a safeguard; the jitter first put down to it was the edge, above): a ship a script moves (drones held in formation,
   a ship towed or carried along) has a speed in the game that isn't how it actually moves. A joiner guessed on
   from that speed between updates and was put back at each update: the timeline showed such ships thrown 100-700
   units to and fro every 0.3 s with their heading flipping, while every update arrived on time (and each update

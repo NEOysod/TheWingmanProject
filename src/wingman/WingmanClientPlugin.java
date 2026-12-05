@@ -73,6 +73,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private final Prof prof = new Prof("messages", "strays", "ships", "missiles", "wrecks", "hits", "rescue+damage", "orders+controls");
 
     private static final class Puppet {
+        /** Left the battle here by retreating (the host's word that it is gone comes a moment later). */
+        boolean leftByRetreat() {
+            try { return ship != null && ship.isRetreating() && !ship.isHulk(); } catch (Throwable t) { return false; }
+        }
         int netId;
         int owner;
         boolean fighter;
@@ -670,7 +674,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + " spins of ships seen in the host's figures, " + missileBursts + " bursts and " + missileJumps + " jumps of missiles; "
                         + Movers.learnedThisSession() + " ship systems learned this session to move their ship (see wingman_movers.txt); "
                         + shotsCaughtUp + " shots of others' guns caught up with the host's (by " + Math.round(1000f * wingman.net.ShotLead.lead(lastLate, updateGap)) + " ms now); "
-                        + localShoves + " pushes of copies by this game's own collisions taken back; our ship knocked here " + ownKnocks + " times, its speed put to the host's after a knock there " + ownHostKnocks.taken + " times");
+                        + localShoves + " pushes of copies by this game's own collisions taken back; our ship knocked here " + ownKnocks + " times, its speed put to the host's after a knock there " + ownHostKnocks.taken + " times"
+                        + (retreatsMirrored > 0 ? "; " + retreatsMirrored + " copies set retreating as on the host (let off the map's edge)" : ""));
                 fastBursts = 0; fastJumps = 0; fastSpins = 0; missileBursts = 0; missileJumps = 0; shotsCaughtUp = 0; localShoves = 0; ownKnocks = 0; ownHostKnocks.taken = 0;
             }
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
@@ -2161,6 +2166,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     }
                     noteMotion(pp, st, snap.hostTime, now);
                     pp.target = st;
+                    if ((st.flags & Snapshot.F_RETREATING) != 0 && st.netId != ownId && !pp.module) retreatLikeHost(pp);
                     pp.targetAt = now;
                     pp.track.push(snap.hostTime, st.x, st.y, st.vx, st.vy, clampAcc(st.ax, st.vx, st.vy), clampAcc(st.ay, st.vx, st.vy),
                             st.facing, st.angVel, st.angAcc);
@@ -4711,6 +4717,23 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
      * one anyway (some script, an explosion that slipped through), it is built again from the host's
      * description and, if it was ours, we are put back at its helm. Checked twice a second.
      */
+    /**
+     * The host's ship is retreating: so is the copy. This game keeps a ship that isn't retreating inside the map,
+     * so a copy leaving by the edge was held back (Dec 6 timelines: enemies fleeing off the top at 600 units a
+     * second shown up to 1,100 units short, put forward by each update and pulled back again; everywhere else
+     * copies were within 15 units of the host's ships nine times in ten).
+     */
+    private void retreatLikeHost(Puppet pp) {
+        try {
+            if (pp.ship != null && !pp.ship.isRetreating()) {
+                pp.ship.setRetreating(true, false);
+                retreatsMirrored++;
+                Dbg.info(WingmanClientPlugin.class, "Wingman: " + pp.ship.getHullSpec().getHullId() + " retreats on the host; retreating here too");
+            }
+        } catch (Throwable t) { /* held inside the map as before */ }
+    }
+    private int retreatsMirrored;
+
     private void rescueLostShips() {
         if (hostEnded) return; // the battle is over and being left: ships the game clears away now stay gone
         long now = System.currentTimeMillis();
@@ -4720,6 +4743,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         for (Puppet pp : puppets.values()) {
             if (pp.info == null || pp.module) continue; // (a module can't be built by itself)
             if (!pp.ship.isHulk() && pp.ship.isAlive() && engine.isEntityInPlay(pp.ship)) continue;
+            if (pp.leftByRetreat()) continue; // gone off the edge here a moment before the host says so: not rebuilt
             if (lost == null) lost = new ArrayList<Puppet>();
             if (lost.size() >= 8) break; // a few per pass; the rest on the next one
             lost.add(pp);
