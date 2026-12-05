@@ -147,7 +147,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         if (session == null || session.getPlayers().isEmpty() || !(rate > 0.01f && rate < 20f)) return;
         Msg.W w = new Msg.W();
         try { w.out.writeFloat(rate); } catch (java.io.IOException e) { return; }
-        session.broadcastDroppable(Msg.PACE, w.done());
+        // (reliable: two tiny messages a second. As a droppable one it was skipped whenever the connection was
+        // backed up, the joiners then judged the pace from when updates arrived, and swung 83% to 110% and back.)
+        session.broadcast(Msg.PACE, w.done());
     }
     private int sentStates, possibleStates;
     /** Every fighter wing on the field gets a number, so a joiner can group fighters the way they are grouped here. */

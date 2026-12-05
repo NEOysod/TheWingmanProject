@@ -50,6 +50,16 @@ public final class ClientLink {
 
     public String getError() { return error; }
 
+    /** The host's Wingman build, as it said (empty: not said, an older host). */
+    public volatile String hostBuild = "";
+
+    /** For the log: the host's build against ours. */
+    public String describeBuilds() {
+        String h = hostBuild, o = Msg.ownBuild;
+        if (h.isEmpty()) return "the host's Wingman build: not said (older than Dec 5 afternoon)";
+        return "the host's Wingman build: " + h + (h.equals(o) ? " (the same as this one)" : h.compareTo(o) < 0 ? " (OLDER than this one, " + o + ")" : " (newer than this one, " + o + ")");
+    }
+
     /** What the last connecting tried, step by step, for the log (no addresses: what kind, and how it went). */
     private final StringBuilder trail = new StringBuilder();
     private synchronized void step(String what) { if (trail.length() < 2000) trail.append(trail.length() == 0 ? "" : "; ").append(what); }
@@ -95,6 +105,7 @@ public final class ClientLink {
         sentTimes.clear();
         state = State.CONNECTING;
         synchronized (this) { trail.setLength(0); }
+        hostBuild = "";
         refused = null;
         Pings.forget();
         ownCode = null;
@@ -166,6 +177,7 @@ public final class ClientLink {
                                 catch (IOException e) { /* the game's own reading reports it */ }
                                 return false;
                             }
+                            if (type == Msg.BUILD) { hostBuild = Msg.readUtf(data); return true; }
                             if (type == Msg.PINGS) { Pings.onMessage(data); return true; }   // read wherever the joiner is
                             if (type == Msg.CHAT) { ChatLog.onMessage(data); return true; }
                             if (type == Msg.REJECT) { refused = Msg.readUtf(data); return false; } // (the game reads it too)
@@ -279,8 +291,8 @@ public final class ClientLink {
         Udp.Client u = udp;
         Conn c = conn;
         String how = c != null && c.udpOnly() ? "connected by UDP only; " : "";
-        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream();
-        return describeSideRoad(u);
+        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream() + "; " + describeBuilds();
+        return describeSideRoad(u) + (c == null ? "" : "; " + describeBuilds());
     }
 
     private String describeSideRoad(Udp.Client u) {

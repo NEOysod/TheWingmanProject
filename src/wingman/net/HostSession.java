@@ -635,6 +635,7 @@ public final class HostSession {
                 w.out.writeInt(snapshotRate);
                 w.out.writeUTF(hostName);
                 h.send(Msg.WELCOME, w.done());
+                h.send(Msg.BUILD, Msg.utf(Msg.ownBuild));
                 h.measureLatency();
                 if (steadyControls) h.send(Msg.INPUT_MODE, new byte[] { 1 });
                 h.offerCompression();

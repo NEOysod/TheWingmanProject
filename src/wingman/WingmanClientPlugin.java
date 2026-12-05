@@ -5094,7 +5094,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             boolean restart = paceWall == 0 || snap.paused || engine.isPaused() || Math.abs(hostTimeMult - paceMult) > 0.001f
                     || wall - paceWall > 3000000000L || snap.hostTime < paceHost;
             if (restart) { paceWall = wall; paceHost = snap.hostTime; paceClock = clock; paceMult = hostTimeMult; return; }
-            if (wall - paceWall < 500000000L) return; // judged over half a second at a time
+            boolean toldNow = hostRateWall != 0L && wall - hostRateWall < 3000000000L;
+            // judged over half a second at a time when the host tells its pace, two seconds when judged from arrivals
+            // (their timing wobbles with the link: over half a second ours swung 83% to 110% and back every second)
+            if (wall - paceWall < (toldNow ? 500000000L : 2000000000L)) return;
             // How far the host's battle ran meanwhile: from the pace it tells (its battle time against its own wall
             // clock), else from its clock in the updates. Until 0.9.4 always the latter, so a link whose delay grew
             // (the updates coming later and later) looked like the host's battle slowing, and one draining like it
@@ -5107,7 +5110,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (Math.abs(ratio - 1f) < 0.03f) return;      // near enough; don't fidget
             // Told: moved a third of the way (the host's figure is smoothed and a moment old; 70% overshot, 69% to
             // 110% and back within seconds). Judged from arrivals: as ever.
-            pace = Math.max(0.25f, Math.min(1.1f, pace * (1f + (ratio - 1f) * (told ? 0.35f : 0.7f))));
+            pace = Math.max(0.25f, Math.min(1.1f, pace * (1f + (ratio - 1f) * 0.35f))); // (a third of the way: 70% overshot either way)
             if (Math.abs(pace - loggedPace) > 0.1f) {
                 loggedPace = pace;
                 Dbg.info(WingmanClientPlugin.class, "Wingman pace: this battle is now run at " + Math.round(pace * 100f) + "% speed to keep time with the host's ("

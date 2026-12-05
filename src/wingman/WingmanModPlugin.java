@@ -17,6 +17,7 @@ public class WingmanModPlugin extends BaseModPlugin {
     public void onApplicationLoad() {
         // Which build this is, beyond the version: playtest zips of the same version differ.
         Global.getLogger(WingmanModPlugin.class).info("Wingman: build " + Build.ID);
+        wingman.net.Msg.ownBuild = Build.ID;
         Global.getLogger(WingmanModPlugin.class).info(AgentGate.startupLine());
     }
 
