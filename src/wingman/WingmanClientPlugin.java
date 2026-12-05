@@ -72,7 +72,12 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private int inputsSent;
     private final Prof prof = new Prof("messages", "strays", "ships", "missiles", "wrecks", "hits", "rescue+damage", "orders+controls");
 
+    /** Old guesses (a left-out ship or missile, carried from a round-trip-old update) not put over a newer real state. */
+    private int oldGuessesSkipped;
+
     private static final class Puppet {
+        /** Host time of the newest update that sent this ship for real (not carried by a guess). */
+        float realStateAt = -100f;
         /** Left the battle here by retreating (the host's word that it is gone comes a moment later). */
         boolean leftByRetreat() {
             try { return ship != null && ship.isRetreating() && !ship.isHulk(); } catch (Throwable t) { return false; }
@@ -122,6 +127,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private static final class MissilePuppet {
+        float realStateAt = -100f;
         MissileAPI missile;
         Snapshot.MissileState target;
         float targetAt;
@@ -643,6 +649,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + (lateN > 0 ? "; updates arrived on average " + Math.round(1000f * lateSum / lateN) + " ms later than the promptest ones" : "")
                         + (roundTrip >= 0f ? "; round trip " + Math.round(roundTrip * 1000f) + " ms" : "")
                         + (staleWindow > 0 ? "; " + takeStale() + " updates older than one already in passed over" : "")
+                        + (oldGuessesSkipped > 0 ? "; " + takeSkipped() + " old guesses not put over newer real positions" : "")
                         + "; point defense pointed at its own target " + aimsUsed + " gun-frames, by the host's angle " + aimsDeclined
                         + controlChanges() + ownBrief() + "; " + ClientLink.get().describeUdp());
                 aimsUsed = 0;
@@ -2164,6 +2171,18 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         if (wreck != null) { wreck.target = st; wreck.targetAt = now; }
                         continue;
                     }
+                    // A ship this update left out comes "carried": guessed on by the decoder from the update this
+                    // one was built on, the last one this PC confirmed, a round trip old (300 ms at 300 ms). When
+                    // the road is full (a busy fight), only some ships fit in each update, and a ship sent for
+                    // real a moment ago was then put back on that old guess in the next, forward again in the one
+                    // after: every ship flicking between the host's position and an old guess, many times a
+                    // second (Dec 6). A guess never replaces something newer this PC already has: the ship is
+                    // carried on from its newest real state instead (the smoothing does that by itself).
+                    if (st.carried && pp.target != null && !pp.target.carried && snap.hostTime - pp.realStateAt < 1f && snap.hostTime >= pp.realStateAt) {
+                        oldGuessesSkipped++;
+                        continue;
+                    }
+                    if (!st.carried) pp.realStateAt = snap.hostTime;
                     noteMotion(pp, st, snap.hostTime, now);
                     pp.target = st;
                     if ((st.flags & Snapshot.F_RETREATING) != 0 && st.netId != ownId && !pp.module) retreatLikeHost(pp);
@@ -2193,6 +2212,11 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 for (Snapshot.MissileState ms : snap.missiles) {
                     MissilePuppet mp = missiles.get(ms.id);
                     if (mp == null) continue;
+                    if (ms.carried && mp.target != null && !mp.target.carried && snap.hostTime - mp.realStateAt < 1f && snap.hostTime >= mp.realStateAt) {
+                        oldGuessesSkipped++;
+                        continue; // (as for ships, above)
+                    }
+                    if (!ms.carried) mp.realStateAt = snap.hostTime;
                     noteMissileMotion(mp, ms, snap.hostTime, now);
                     mp.target = ms;
                     mp.targetAt = now;
@@ -5392,6 +5416,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         if (Timeline.on(this)) Timeline.line().append("E ").append(Timeline.ms(showingHostTime())).append(' ').append(what).append('\n');
     }
 
+    private int takeSkipped() { int n = oldGuessesSkipped; oldGuessesSkipped = 0; return n; }
     private int takeStale() { int n = staleWindow; staleWindow = 0; return n; }
 
     private boolean smoothing() { return cfg != null && (cfg.smoothCorrections || cfg.jitterBuffer) && gapCount > 0; }

@@ -4,6 +4,13 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Ships no longer flicker between the host's position and an old guess in busy fights at high ping.** Each update
+  is built on the last one the joiner confirmed, a round trip old. In a busy fight only some ships fit in each
+  update, and a ship left out arrives "carried": guessed on from that round-trip-old update. So a ship sent for
+  real in one update went back to the old guess in the next and forward again in the one after, every ship many
+  times a second; unseen at low ping (the old update is a frame back), hundreds of units at 200+ ms. A guess now
+  never replaces a newer real position the joiner already has: the ship is carried on from that instead. The
+  joiner's traffic line counts these ("N old guesses not put over newer real positions").
 - **Enemies fleeing off the map's edge no longer lurch about on joiners.** A joiner's game keeps a ship that isn't
   retreating inside the map, and its copy of a retreating enemy wasn't marked as retreating: an enemy leaving by
   the top edge at 600 units a second was held back there and put forward by every update, to and fro by up to
