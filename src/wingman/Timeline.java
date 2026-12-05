@@ -18,6 +18,8 @@ import com.fs.starfarer.api.Global;
  *                                                copies the game moved over 3 units after Wingman placed them, of all
  *                                                copy-frames since the last J line
  *   D showMs id dx dy ms | ...                   one such move, with what might explain it (see the client's drift())
+ *   V wallMs camX camY ownX ownY camShake ownShake  each drawn frame: the camera's centre and our ship; shake is how
+ *                                                much the frame's move differs from the frame before's (a to-and-fro)
  *   S showMs id x y facing newestMs state        where a ship was shown; state i: between updates, e: guessed on
  *                                                past the newest, c: the newest said nothing of it (carried)
  *   E hostMs what...                             an event: a snap, a pace change, a gap in updates

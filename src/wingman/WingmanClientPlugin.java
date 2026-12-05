@@ -2948,6 +2948,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             vizDriftShare = vizDriftN == 0 ? -1f : (float) vizDriftMoved / vizDriftN;
             vizDriftShown = (float) Math.sqrt(vizDriftWorst);
             vizDriftN = 0; vizDriftMoved = 0; vizDriftWorst = 0f; vizDriftAt = nowMs;
+            vizCamShown = vizCamShake; vizOwnShown = vizOwnShake; vizCamShare = vizViewFrames == 0 ? -1f : (float) vizCamShakes / vizViewFrames;
+            vizCamShake = 0f; vizOwnShake = 0f; vizCamShakes = 0; vizViewFrames = 0;
         }
         String[] text = {
             "SYNC VIEW (F9)   shown " + Math.round(1000f * (clock - show)) + " ms in the past   newest update " + (age < 0 ? "none" : age + " ms ago")
@@ -2956,6 +2958,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     + nRed + " guessed on long, " + nGrey + " not in the newest",
             "moved by this PC's game between frames (drawn off where Wingman put them): "
                     + (vizDriftShare < 0f ? "-" : Math.round(vizDriftShare * 100f) + "% of ships each frame, worst " + Math.round(vizDriftShown) + " units"),
+            "camera shake: " + (vizCamShare < 0f ? "-" : Math.round(vizCamShare * 100f) + "% of frames over 3 units, worst " + Math.round(vizCamShown) + " units")
+                    + "   own ship shake: worst " + Math.round(vizOwnShown) + " units",
         };
         boolean pushed = Style.push();
         try {
@@ -2969,9 +2973,45 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private long vizRateAt;
     private int vizRateN;
 
+    /**
+     * Every ship flickering, standing ones too (Dec 6), points at the view itself: the camera, or our own ship it
+     * follows, going to and fro from one frame to the next. Measured each drawn frame: how far the camera centre and
+     * our ship moved, and how much that differs from the frame before ("shake", the second difference: steady
+     * motion is none, a to-and-fro is twice its size). The timeline gets a V line a frame:
+     *   V wallMs cameraX cameraY ownX ownY cameraShake ownShake
+     */
+    private void watchView(ViewportAPI vp) {
+        if (vp == null) return;
+        float cx = vp.getLLX() + vp.getVisibleWidth() / 2f, cy = vp.getLLY() + vp.getVisibleHeight() / 2f;
+        ShipAPI o = engine == null ? null : engine.getPlayerShip();
+        float ox = o == null ? 0f : o.getLocation().x, oy = o == null ? 0f : o.getLocation().y;
+        float camShake = 0f, ownShake = 0f;
+        if (viewSeen >= 2) {
+            camShake = (float) Math.hypot((cx - viewCx) - (viewCx - viewCx2), (cy - viewCy) - (viewCy - viewCy2));
+            ownShake = (float) Math.hypot((ox - viewOx) - (viewOx - viewOx2), (oy - viewOy) - (viewOy - viewOy2));
+            if (camShake > vizCamShake) vizCamShake = camShake;
+            if (ownShake > vizOwnShake) vizOwnShake = ownShake;
+            if (camShake > 3f) vizCamShakes++;
+            vizViewFrames++;
+        }
+        viewCx2 = viewCx; viewCy2 = viewCy; viewOx2 = viewOx; viewOy2 = viewOy;
+        viewCx = cx; viewCy = cy; viewOx = ox; viewOy = oy;
+        if (viewSeen < 2) viewSeen++;
+        if (Timeline.on(this)) {
+            StringBuilder b = Timeline.line().append("V ").append(System.currentTimeMillis()).append(' ');
+            Timeline.num(b, cx).append(' '); Timeline.num(b, cy).append(' ');
+            Timeline.num(b, ox).append(' '); Timeline.num(b, oy).append(' ');
+            Timeline.num(b, camShake).append(' '); Timeline.num(b, ownShake).append('\n');
+        }
+    }
+    private int viewSeen, vizViewFrames, vizCamShakes;
+    private float viewCx, viewCy, viewCx2, viewCy2, viewOx, viewOy, viewOx2, viewOy2, vizCamShake, vizOwnShake;
+    private float vizCamShown, vizOwnShown, vizCamShare = -1f;
+
     @Override
     public void renderInUICoords(ViewportAPI viewport) {
         if (disabled || !ready) return;
+        try { if (!joinScreen) watchView(viewport); } catch (Throwable t) { /* not measured */ }
         try { drawSyncView(viewport); } catch (Throwable t) { vizOn = false; Global.getLogger(WingmanClientPlugin.class).warn("Wingman: the sync view failed; off", t); }
         if (!joinScreen && cfg != null && cfg.playerTags) { // who is flying what: the host is P1, the rest as the host numbers them
             Puppet hostShip = puppets.get(hostFlagship);
