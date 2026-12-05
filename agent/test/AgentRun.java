@@ -227,6 +227,19 @@ public class AgentRun {
         } catch (NullPointerException e) {
             check(false, "an on-hit script's NullPointerException came through on a joiner");
         }
+        // 6f. A battle script failing in a joiner's battle: caught at once (not only from the next battle) and
+        // switched off for the rest of the battle.
+        testmod.BadScript bad = new testmod.BadScript();
+        try {
+            List<com.fs.starfarer.api.combat.EveryFrameCombatPlugin> scripts = new ArrayList<com.fs.starfarer.api.combat.EveryFrameCombatPlugin>();
+            scripts.add(bad);
+            com.fs.starfarer.title.PluginRunner.run(scripts, 0.016f); // (the engine's loop: its calls go through Hooks.pluginAdvance)
+            com.fs.starfarer.title.PluginRunner.run(scripts, 0.016f);
+            check(bad.ran == 1 && wingman.agent.Shared.failed.containsKey("testmod.BadScript.advance (a battle script: switched off for this battle)"),
+                    "a battle script's failure on a joiner: caught, switched off (ran " + bad.ran + " times)");
+        } catch (IndexOutOfBoundsException e) {
+            check(false, "a battle script's failure on a joiner came through and would close the game");
+        }
         live = false;
         try { hull.advanceInCombat(joiner, 0.016f); check(false, "battle over: the mod's exception came through"); } catch (IllegalStateException expected) { check(true, "battle over (bridge not live): thrown on as without the agent"); }
         live = true;

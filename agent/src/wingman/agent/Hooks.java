@@ -44,7 +44,7 @@ public final class Hooks {
 
 
     public static void setBridge(Bridge b) {
-        Shared.bridge = b; Shared.acting = null; Shared.owners.clear(); Shared.guardScripts = false;
+        Shared.bridge = b; Shared.acting = null; Shared.owners.clear(); Shared.guardScripts = false; Shared.offPlugins.clear();
         Shared.noteAllArcs = false; Shared.hideArcs = false;
     }
 
@@ -52,7 +52,7 @@ public final class Hooks {
     public static void arcs(boolean noteAll, boolean hide) { Shared.noteAllArcs = noteAll; Shared.hideArcs = hide; }
 
     /** A joiner's battle: mods' scripts failing in wrapped methods are caught (see frameFailed). Until the next setBridge. */
-    public static void guardScripts(boolean on) { Shared.guardScripts = on; }
+    public static void guardScripts(boolean on) { Shared.guardScripts = on; Shared.offPlugins.clear(); }
     public static boolean installed() { return true; }
     public static Object acting() { return Shared.acting; }
 
@@ -156,12 +156,44 @@ public final class Hooks {
     }
 
     public static void pluginAdvance(EveryFrameCombatPlugin plugin, float amount, List events) {
-        ShipAPI owner = Shared.bridge == null || Shared.owners.isEmpty() ? null : (ShipAPI) Shared.owners.get(plugin);
-        if (owner == null) { plugin.advance(amount, events); return; }
-        ShipAPI prev = ((ShipAPI) Shared.acting);
-        Shared.acting = actingFor(owner);
-        try { plugin.advance(amount, events); } finally { Shared.acting = prev; }
+        if (Shared.guardScripts && Shared.offPlugins.containsKey(plugin)) return; // failed in this battle: switched off
+        try {
+            ShipAPI owner = Shared.bridge == null || Shared.owners.isEmpty() ? null : (ShipAPI) Shared.owners.get(plugin);
+            if (owner == null) { plugin.advance(amount, events); return; }
+            ShipAPI prev = ((ShipAPI) Shared.acting);
+            Shared.acting = actingFor(owner);
+            try { plugin.advance(amount, events); } finally { Shared.acting = prev; }
+        } catch (Throwable t) {
+            pluginFailed(plugin, t);
+        }
     }
+
+    /**
+     * A mod's battle script (an EveryFrameCombatPlugin) failed in its advance. As frameFailed: thrown on as without
+     * the agent, except in a joiner's co-op battle, where it is noted (Shared.failed) and that script is switched off
+     * for the rest of the battle, the battle going on without it. Until Dec 6 this was left to PluginGuard, which can
+     * only guard a script from the battle after the one it crashed: the first crash closed the game (Stillwel: a
+     * weapon mod's script asked a copy's weapon for a barrel it doesn't have).
+     */
+    static void pluginFailed(EveryFrameCombatPlugin plugin, Throwable t) {
+        Bridge b = Shared.bridge;
+        if (!Shared.guardScripts || b == null || t instanceof VirtualMachineError || t instanceof ThreadDeath) throwAny(t);
+        boolean live;
+        try { live = b.live(); } catch (Throwable x) { live = false; }
+        if (!live) throwAny(t);
+        Shared.offPlugins.put(plugin, Boolean.TRUE);
+        String where = where(t) + " (a battle script: switched off for this battle)";
+        synchronized (Shared.failed) {
+            Object[] f = Shared.failed.get(where);
+            if (f != null) ((int[]) f[0])[0]++;
+            else if (Shared.failed.size() < Shared.MAX_FAILED) Shared.failed.put(where, new Object[] { new int[] { 1 }, t });
+        }
+        Shared.failedCount++;
+    }
+
+    /** Throws any throwable from a method that declares none (the compiler's checked-exception rule bent). */
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void throwAny(Throwable t) throws T { throw (T) t; }
 
     // ---- mods' per-ship methods, wrapped (Patcher.Frame) ----
 
