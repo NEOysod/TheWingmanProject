@@ -275,6 +275,7 @@ start **Wingman: Join Game** instead. It does the same thing.
 | Step 2, ready check (joiner) | Enter / Backspace | Ready / not ready; back to step 1 to change ship |
 | Battle (joiner) | Transfer Command | Take the helm of the targeted friendly ship |
 | Battle (joiner) | U | Autopilot on / off |
+| Battle (joiner) | F9 | Sync view on / off: where the host's newest update had each ship, and how this PC shows it |
 | Battle (joiner) | Enter at the bottom edge | Retreat with your ship |
 
 ---
@@ -362,6 +363,7 @@ with any Ctrl, Shift or Alt. **Delete** puts it back. A key used twice is pointe
 | Setting | Default | What it does |
 |---|---|---|
 | Detailed log for bug reports | off | Writes co-op diagnostics to `starsector.log`. Turn on before reporting a problem. |
+| Record battle timeline | off | Writes where every ship was, ten times a second, to `saves/common/wingman_tl_*` (host: where it truly was; joiner: where it was shown). Turn on, on the host and the joiner, when ships jump about, and send those files. |
 
 `wingman_settings.json` in the mod folder holds the defaults with a comment on each. It does not need editing;
 anything changed in the settings page takes its place.
@@ -616,6 +618,16 @@ battle with a `Co-op:` message and the game keeps running.
 2. Reproduce the problem.
 3. Send both `starsector.log` files (in the `starsector-core` folder), and say what you saw, on which
    ship or weapon, and roughly when.
+
+**Ships jumping about or not where they should be:** also turn on "Record battle timeline" on the host and the
+joiner, play the fight, and send the `wingman_tl_*` files from both PCs' `saves/common` folders (a few MB a
+minute). They line up on the host's battle time, so they show for every tenth of a second how far the joiner's
+copy was from the host's, and why (guessed on past the newest update, an update late or missing, the host PC
+slow). In the battle, **F9** on a joiner shows the same live: a **+** where the host's newest update had each
+ship and a line to where this PC shows it. Green: shown between two updates, as it should be. Yellow: guessed on
+past the newest update. Red: guessed on for over 0.3 s (updates late). Grey: the newest update left the ship
+out. Top left: how far in the past ships are shown, the newest update's age, updates a second, and updates
+passed over as older than one already in.
 
 ---
 

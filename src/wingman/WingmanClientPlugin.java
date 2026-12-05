@@ -588,6 +588,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (asked != null && asked.ship == engine.getPlayerShip()) handsOn = asked;
         }
         for (Puppet pp : puppets.values()) apply(pp, pp == handsOn, amount);
+        recordTimeline();
         shipState.tick(amount);
         shotFates.tick(amount);
         visuals.tick(amount);
@@ -637,6 +638,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanClientPlugin.class).info("Wingman traffic (joiner): " + brief
                         + (lateN > 0 ? "; updates arrived on average " + Math.round(1000f * lateSum / lateN) + " ms later than the promptest ones" : "")
                         + (roundTrip >= 0f ? "; round trip " + Math.round(roundTrip * 1000f) + " ms" : "")
+                        + (staleWindow > 0 ? "; " + takeStale() + " updates older than one already in passed over" : "")
                         + "; point defense pointed at its own target " + aimsUsed + " gun-frames, by the host's angle " + aimsDeclined
                         + controlChanges() + ownBrief() + "; " + ClientLink.get().describeUdp());
                 aimsUsed = 0;
@@ -672,7 +674,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 fastBursts = 0; fastJumps = 0; fastSpins = 0; missileBursts = 0; missileJumps = 0; shotsCaughtUp = 0; localShoves = 0; ownKnocks = 0; ownHostKnocks.taken = 0;
             }
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
-                    + " ms later than the promptest ones (over " + lateN + " updates)");
+                    + " ms later than the promptest ones (over " + lateN + " updates)" + (staleWindow > 0 ? "; " + takeStale() + " older than one already in, passed over" : ""));
             if (bufferedFrames > 0) Dbg.info(WingmanClientPlugin.class, "Wingman jitter buffer: other ships shown " + Math.round(1000f * bufferClock.delay)
                     + " ms in the past; " + Math.round(100f * bufferedBetween / bufferedFrames) + "% of the time an update after the moment shown had arrived"
                     + (bufferClock.queued() >= 0.15f ? "; updates now come " + Math.round(1000f * bufferClock.queued()) + " ms later than at their promptest this battle (waiting in a queue on the way, most likely: the road carries less than is sent)" : ""));
@@ -812,6 +814,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
      * player chooses to go, and (with rejoin) to come straight back in on a correctly sized map.
      */
     private void leaveBattle(boolean rejoin) {
+        if (Timeline.on(this)) Timeline.end();
         leaving = true;
         leaveAtMillis = 0;
         watch.objectivesSurvived();
@@ -2031,6 +2034,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 hostPaused = false;
                 Global.getLogger(WingmanClientPlugin.class).info("Wingman: the host says its battle is over");
                 hostEnded = true;
+                if (Timeline.on(this)) Timeline.end();
                 saveRememberedShip();
                 JoinSetup.battleOver();
                 if (leaveAtMillis == 0) {
@@ -2089,6 +2093,24 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             case Msg.SNAPSHOT: {
                 Snapshot snap = p.type == Msg.SNAPSHOT ? Snapshot.decode(p.data) : readUpdate(p.data);
                 if (snap == null) break; // built on an update we never got; one in full has been asked for
+                // An update older than one already taken in (it came the slow way, or the long way round: an update
+                // in full on the connection behind the newer ones by UDP, a datagram held up in a router) is no
+                // news: nothing in it is applied. Until Dec 6 it was: every ship's latest state went back to the
+                // older one (and the next update forward again), and a ship that had moved since counted as having
+                // jumped, the smoothing then snapping it there: ships flicking between two places, the one shown
+                // already out of date. (Its codec work is done: what later updates are built on stays known.)
+                boolean stale = newestHostTime >= 0f && snap.hostTime < newestHostTime - 0.0005f && snap.hostTime > newestHostTime - 1f;
+                if (Timeline.on(this)) {
+                    Timeline.line().append("A ").append(Timeline.ms(snap.hostTime)).append(' ').append(System.currentTimeMillis()).append(' ')
+                            .append(snap.tick).append(' ').append(Timeline.ms(Math.max(0f, clock - snap.hostTime - gapMin))).append(' ').append(stale ? 1 : 0).append('\n');
+                }
+                if (stale) { staleUpdates++; staleWindow++; break; }
+                if (Timeline.on(this) && lastSnapWall > 0 && System.currentTimeMillis() - lastSnapWall > 250)
+                    timelineEvent("gap " + (System.currentTimeMillis() - lastSnapWall));
+                lastSnapWall = System.currentTimeMillis();
+                vizRateN++;
+                if (lastSnapWall - vizRateAt >= 1000) { vizRate = vizRateAt == 0 ? vizRateN : vizRateN * 1000f / (lastSnapWall - vizRateAt); vizRateAt = lastSnapWall; vizRateN = 0; }
+                if (snap.hostTime > newestHostTime || snap.hostTime < newestHostTime - 1f) newestHostTime = snap.hostTime;
                 // When was this true on the host? Updates don't arrive evenly: one is held up a frame, the next
                 // is not. The host's clock in each one shows which were held up (their clock is older than the
                 // moment of arrival suggests, going by the promptest of the last few), and those are treated
@@ -2596,6 +2618,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         if (events == null) return;
         for (InputEventAPI e : events) {
             if (e.isKeyDownEvent() && e.getEventValue() == KEY_R && !e.isRepeat()) targetKeyFrames = 2;
+            if (e.isKeyDownEvent() && e.getEventValue() == KEY_VIZ && !e.isRepeat() && !e.isCtrlDown() && !e.isAltDown()) {
+                vizOn = !vizOn;
+                Ui.say(engine, vizOn ? "Co-op: sync view on (F9): + where the host's newest update had each ship, line to where it is shown; green between updates, yellow guessed on, red guessed on long, grey not in the newest update." : "Co-op: sync view off.");
+            }
         }
     }
 
@@ -2862,9 +2888,77 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         return m;
     }
 
+    /** F9 in a joiner's battle: the sync view (see drawSyncView). */
+    private static final int KEY_VIZ = 67;
+    private boolean vizOn;
+
+    /**
+     * The sync view: for every ship, a + where the host's newest update had it (at the update's own time), a line
+     * from there to where this PC shows it, and the ship's state by colour: green, shown between two updates (as
+     * it should be); yellow, guessed on past the newest update; red, guessed on for over 0.3 s; grey, the newest
+     * update said nothing of it (left out, guessed right on the host's side). Top left: how far in the past ships
+     * are shown, the newest update's age, updates a second and updates passed over as older than one already in.
+     */
+    private void drawSyncView(ViewportAPI vp) {
+        if (!vizOn || vp == null || joinScreen) return;
+        float sw = Global.getSettings().getScreenWidth(), sh = Global.getSettings().getScreenHeight();
+        float vw = vp.getVisibleWidth(), vh = vp.getVisibleHeight();
+        if (vw <= 0f || vh <= 0f) return;
+        float show = showingHostTime();
+        int nGreen = 0, nYellow = 0, nRed = 0, nGrey = 0;
+        org.lwjgl.opengl.GL11.glPushAttrib(org.lwjgl.opengl.GL11.GL_ENABLE_BIT | org.lwjgl.opengl.GL11.GL_CURRENT_BIT
+                | org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | 0x00000004 /* GL_LINE_BIT */);
+        try {
+            org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+            org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+            org.lwjgl.opengl.GL11.glLineWidth(1.5f);
+            org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_LINES);
+            for (Puppet pp : puppets.values()) {
+                if (pp.module || pp.ship == null || pp.track.empty() || !engine.isEntityInPlay(pp.ship) || pp.ship.isHulk()) continue;
+                float newest = pp.track.newestTime(), past = show - newest;
+                float r, g, b;
+                if (pp.target != null && pp.target.carried) { r = 0.6f; g = 0.6f; b = 0.6f; nGrey++; }
+                else if (past > 0.3f) { r = 1f; g = 0.25f; b = 0.2f; nRed++; }
+                else if (past > 0.001f) { r = 1f; g = 0.85f; b = 0.2f; nYellow++; }
+                else { r = 0.3f; g = 1f; b = 0.4f; nGreen++; }
+                float hx = (pp.track.newestX() - vp.getLLX()) / vw * sw, hy = (pp.track.newestY() - vp.getLLY()) / vh * sh;
+                float px = (pp.ship.getLocation().x - vp.getLLX()) / vw * sw, py = (pp.ship.getLocation().y - vp.getLLY()) / vh * sh;
+                if ((hx < -50f || hx > sw + 50f || hy < -50f || hy > sh + 50f) && (px < -50f || px > sw + 50f || py < -50f || py > sh + 50f)) continue;
+                org.lwjgl.opengl.GL11.glColor4f(r, g, b, 0.9f);
+                float c = 6f;
+                org.lwjgl.opengl.GL11.glVertex2f(hx - c, hy); org.lwjgl.opengl.GL11.glVertex2f(hx + c, hy);
+                org.lwjgl.opengl.GL11.glVertex2f(hx, hy - c); org.lwjgl.opengl.GL11.glVertex2f(hx, hy + c);
+                org.lwjgl.opengl.GL11.glColor4f(r, g, b, 0.5f);
+                org.lwjgl.opengl.GL11.glVertex2f(hx, hy); org.lwjgl.opengl.GL11.glVertex2f(px, py);
+            }
+            org.lwjgl.opengl.GL11.glEnd();
+        } finally {
+            org.lwjgl.opengl.GL11.glPopAttrib();
+        }
+        long age = lastSnapWall == 0 ? -1 : System.currentTimeMillis() - lastSnapWall;
+        String[] text = {
+            "SYNC VIEW (F9)   shown " + Math.round(1000f * (clock - show)) + " ms in the past   newest update " + (age < 0 ? "none" : age + " ms ago")
+                    + "   pace " + Math.round(pace * 100f) + "%",
+            "updates " + Math.round(vizRate) + "/s   passed over as old " + staleUpdates + "   ships: " + nGreen + " between updates, " + nYellow + " guessed on, "
+                    + nRed + " guessed on long, " + nGrey + " not in the newest",
+        };
+        boolean pushed = Style.push();
+        try {
+            float y = sh - 40f;
+            for (String s : text) { Style.text(s, Style.SMALL_FONT, Style.TEXT, 12f, y, sw - 24f); y -= Style.lineHeight(Style.SMALL_FONT) + 2f; }
+        } finally { Style.pop(pushed); }
+    }
+
+    /** Updates a second taken in, smoothed (for the sync view). */
+    private float vizRate;
+    private long vizRateAt;
+    private int vizRateN;
+
     @Override
     public void renderInUICoords(ViewportAPI viewport) {
         if (disabled || !ready) return;
+        try { drawSyncView(viewport); } catch (Throwable t) { vizOn = false; Global.getLogger(WingmanClientPlugin.class).warn("Wingman: the sync view failed; off", t); }
         if (!joinScreen && cfg != null && cfg.playerTags) { // who is flying what: the host is P1, the rest as the host numbers them
             Puppet hostShip = puppets.get(hostFlagship);
             if (hostShip != null) tags.draw(viewport, hostShip.ship, 1, cfg.playerOutlines, lobby == null ? null : lobby.hostName);
@@ -5111,6 +5205,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // Told: moved a third of the way (the host's figure is smoothed and a moment old; 70% overshot, 69% to
             // 110% and back within seconds). Judged from arrivals: as ever.
             pace = Math.max(0.25f, Math.min(1.1f, pace * (1f + (ratio - 1f) * 0.35f))); // (a third of the way: 70% overshot either way)
+            if (Timeline.on(this)) timelineEvent("pace " + Math.round(pace * 100f) + " " + (told ? "told" : "judged"));
             if (Math.abs(pace - loggedPace) > 0.1f) {
                 loggedPace = pace;
                 Dbg.info(WingmanClientPlugin.class, "Wingman pace: this battle is now run at " + Math.round(pace * 100f) + "% speed to keep time with the host's ("
@@ -5137,6 +5232,53 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private int bufferedFrames, bufferedBetween;
 
     /** Smooth corrections are in use (on by themselves, or because the jitter buffer needs them), and the clocks are known. */
+    /** The host time of the newest update taken in (-1: none yet); updates older than it are passed over. */
+    private float newestHostTime = -1f;
+    /** Updates passed over as older than one already taken in (this battle; since the last log line). */
+    private int staleUpdates, staleWindow;
+
+    private long lastSnapWall;
+    private float tlLast = -1f;
+    private boolean tlBegun;
+
+    /** The host time this PC is showing other ships at (what the buffer or the plain guess-on aims for). */
+    float showingHostTime() { return cfg != null && cfg.jitterBuffer ? bufferClock.showing(clock) : clock - gapMin; }
+
+    /** The battle timeline (setting recordTimeline), joiner side: where each ship was shown, 10 a second. */
+    private void recordTimeline() {
+        if (!Timeline.on(this)) {
+            if (tlBegun || cfg == null || !cfg.recordTimeline || !everUpdated) return;
+            tlBegun = true;
+            Timeline.begin("joiner", cfg, this);
+            if (!Timeline.on(this)) return;
+        }
+        float show = showingHostTime();
+        if (tlLast >= 0f && show - tlLast < 0.1f && show >= tlLast) { Timeline.tick(); return; }
+        tlLast = show;
+        long t = Timeline.ms(show);
+        Timeline.line().append("J ").append(t).append(' ').append(System.currentTimeMillis()).append(' ').append(Timeline.ms(newestHostTime))
+                .append(' ').append(Math.round(pace * 100f)).append('\n');
+        for (Puppet pp : puppets.values()) {
+            if (pp.ship == null || !engine.isEntityInPlay(pp.ship) || pp.ship.isHulk()) continue;
+            float newest = pp.track.empty() ? -1f : pp.track.newestTime();
+            char state = pp.target != null && pp.target.carried ? 'c' : newest >= 0f && show > newest + 0.001f ? 'e' : 'i';
+            StringBuilder b = Timeline.line();
+            b.append("S ").append(t).append(' ').append(pp.netId).append(' ');
+            Timeline.num(b, pp.ship.getLocation().x).append(' ');
+            Timeline.num(b, pp.ship.getLocation().y).append(' ');
+            Timeline.num(b, pp.ship.getFacing()).append(' ');
+            b.append(Timeline.ms(newest)).append(' ').append(state).append('\n');
+        }
+        Timeline.tick();
+    }
+
+    /** An event in the timeline (a snap, a pace change, a gap in updates), at the host time shown. */
+    void timelineEvent(String what) {
+        if (Timeline.on(this)) Timeline.line().append("E ").append(Timeline.ms(showingHostTime())).append(' ').append(what).append('\n');
+    }
+
+    private int takeStale() { int n = staleWindow; staleWindow = 0; return n; }
+
     private boolean smoothing() { return cfg != null && (cfg.smoothCorrections || cfg.jitterBuffer) && gapCount > 0; }
     // Lining our own ship up with the real one (see reconcile()).
     private int ownSeq, ackSeq;
@@ -5555,6 +5697,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             pp.jumped = false;
             loc.set(tr.sx, tr.sy);
             if (leapt && tr.jumpedNow) teleportTrail(pp, fromX - loc.x, fromY - loc.y);
+            if (leapt && Timeline.on(this)) timelineEvent("snap " + pp.netId + " " + Math.round(Math.hypot(fromX - loc.x, fromY - loc.y)));
             ship.getVelocity().set(tr.mvx, tr.mvy);
             smoothed = true;
             if (buffered) { bufferedFrames++; if (tr.between) bufferedBetween++; }

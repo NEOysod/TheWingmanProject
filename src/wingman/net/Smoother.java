@@ -58,6 +58,9 @@ public final class Smoother {
 
         public boolean empty() { return count == 0; }
         public float newestTime() { return count == 0 ? 0f : t[head]; }
+        /** Where the newest update put it (the host's figures, at newestTime). */
+        public float newestX() { return count == 0 ? 0f : x[head]; }
+        public float newestY() { return count == 0 ? 0f : y[head]; }
 
         /** An update's state for this copy. Older than the newest held (reordered): ignored. */
         public void push(float hostTime, float px, float py, float pvx, float pvy, float pax, float pay,

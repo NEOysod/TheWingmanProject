@@ -4,6 +4,21 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Old updates are passed over.** A joiner took any update that arrived, also one older than an update already
+  in (an update sent again after a loss, or one that came the other way round the network): others' ships were
+  put back where they had been a moment before, then forward again, and the smoothing took it for a jump (ships
+  flicking between two places, "the new one is already old"). An update older than the newest already in is now
+  passed over (counted in the joiner's traffic line: "N updates older than one already in passed over").
+- **Battle timeline** (Settings, Troubleshooting, "Record battle timeline", off by default): the host writes where
+  every ship truly was, ten times a second, its own frame times and each update sent; a joiner writes each update
+  that arrived (how late, whether passed over as old), where it showed every ship, and its snaps, gaps and pace
+  changes. Files `saves/common/wingman_tl_[host|joiner]_[time]_[n]`, about ten seconds each; they line up on the
+  host's battle time. `tools/timeline_compare.py` lines the two up, second by second.
+- **Sync view** (F9 on a joiner, in battle): a + where the host's newest update had each ship, a line to where it
+  is shown, coloured by state (green between updates, yellow guessed on, red guessed on for over 0.3 s, grey left
+  out of the newest update), and at the top left how far in the past ships are shown, the newest update's age,
+  updates a second and updates passed over.
+
 - **A link whose delay swings (it fills up, then drains) no longer leaves the battle jumping to and fro.**
   - **Battle speed:** a joiner runs its copy at the host's pace. That pace was judged from when updates arrived, so
     updates coming later and later looked like the host's battle slowing, and a backlog clearing like it speeding:

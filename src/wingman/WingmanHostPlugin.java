@@ -178,6 +178,41 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
 
     // This PC's frames, for the links line: a host that falls under 30 frames a second sends fewer updates and runs
     // its battle slow, and every joiner's ships move in steps between them (no setting of the network's helps).
+    private float tlLast = -1f;
+    private boolean tlBegun;
+    private long tlFrameAt;
+
+    /** The battle timeline (setting recordTimeline): this PC's frames, and where every ship truly is, 10 a second. */
+    private void recordTimeline() {
+        if (!Timeline.on(this)) {
+            // from when the battle has a joiner (once a battle: not again after it ended)
+            if (tlBegun || cfg == null || !cfg.recordTimeline || session == null || session.getPlayers().isEmpty()) return;
+            tlBegun = true;
+            Timeline.begin("host", cfg, this);
+            if (!Timeline.on(this)) return;
+        }
+        long now = System.currentTimeMillis();
+        long frameMs = tlFrameAt == 0 ? 0 : now - tlFrameAt;
+        tlFrameAt = now;
+        if (frameMs > 100) Timeline.line().append("E ").append(Timeline.ms(gameClock)).append(" slow_frame ").append(frameMs).append('\n');
+        if (tlLast >= 0f && gameClock - tlLast < 0.1f && gameClock >= tlLast) { Timeline.tick(); return; }
+        tlLast = gameClock;
+        long t = Timeline.ms(gameClock);
+        Timeline.line().append("F ").append(t).append(' ').append(now).append(' ').append(frameMs).append('\n');
+        for (ShipAPI s : engine.getShips()) {
+            Integer id = ids.get(s);
+            if (id == null || s.isHulk()) continue;
+            StringBuilder b = Timeline.line();
+            b.append("S ").append(t).append(' ').append(id).append(' ');
+            Timeline.num(b, s.getLocation().x).append(' ');
+            Timeline.num(b, s.getLocation().y).append(' ');
+            Timeline.num(b, s.getFacing()).append(' ');
+            Timeline.num(b, s.getVelocity().x).append(' ');
+            Timeline.num(b, s.getVelocity().y).append('\n');
+        }
+        Timeline.tick();
+    }
+
     private long fwLast, fwStart, fwWorst;
     private int fwFrames;
     private float fwBattle;
@@ -231,6 +266,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             }
             gameClock += amount; // battle time: stands still while paused, runs fast or slow with the battle
             frameWatch(amount);
+            recordTimeline();
             tellPace();
             step();
             keepRunningInCommandMap();
@@ -456,6 +492,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanHostPlugin.class).warn("Wingman: the after-action report could not be made", t);
             }
             session.endBattle();
+            if (Timeline.on(this)) Timeline.end();
             Global.getLogger(WingmanHostPlugin.class).info("Wingman: battle over, joiners told to leave it"
                     + (seededCuts + unseededCuts > 0 ? " (wreck cuts sent with their dice seed: " + seededCuts + " of " + (seededCuts + unseededCuts) + ")" : ""));
             String agent = AgentGate.report();
@@ -635,6 +672,11 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                     try {
                         // To each player as changes since the last update they hold; in full for one who holds none.
                         taken = session.broadcastUpdate(update);
+                        if (Timeline.on(this)) for (HostSession.Player tp : session.getPlayers()) {
+                            StringBuilder b = Timeline.line();
+                            b.append("U ").append(Timeline.ms(gameClock)).append(' ').append(tp.name.replace(' ', '_')).append(' ').append(update.tick)
+                             .append(' ').append(tp.pacer.limit).append(' ').append(tp.pacer.queuedMs).append('\n');
+                        }
                     } catch (Throwable t) {
                         codecBroken = true;
                         Global.getLogger(WingmanHostPlugin.class).error("Wingman: packing updates as changes failed; "

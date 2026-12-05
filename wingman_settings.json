@@ -246,5 +246,9 @@
     # true: write detailed co-op diagnostics to starsector.log (traffic, targeting, fighters, missiles).
     # Turn it on (on both PCs) before reproducing a problem you want to report; it costs a few lines of log a
     # second. Off by default.
-    "debugLog": false
+    "debugLog": false,
+    # true: every battle writes a timeline to saves/common/wingman_tl_*: the host where each ship truly was, a
+    # joiner where it showed each ship and every update's arrival, ten times a second by the host's battle time.
+    # Send the host's and a joiner's files from the same battle to compare them. Off by default.
+    "recordTimeline": false
 }
