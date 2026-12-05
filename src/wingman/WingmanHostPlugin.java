@@ -108,6 +108,55 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private final Map<Integer, FireTrack> fireTracks = new HashMap<Integer, FireTrack>();
 
     /**
+     * Ships a script moves (Dec 6 timeline: four ships shown thrown 100-700 units to and fro every 0.3 s, their
+     * heading flipping, while every update arrived on time). A mod that puts a ship where it wants it each frame
+     * (drones kept in formation, a ship towed, held or carried along) leaves the game's own speed for it at
+     * whatever its engines say, which is not how it moves. A joiner guesses on from that speed between updates:
+     * off one way, then put back at the next update, over and over, and each update looked like a jump (the
+     * "jumps seen in the host's figures" in a joiner's log). So the host measures how each ship actually moved
+     * since the last update; where that has disagreed with the game's speed several updates in a row, the
+     * measured speed (and turn rate) is what goes out. A ship moving as its speed says is not touched; nor is a
+     * single leap (a teleport: that is a jump, and is shown as one).
+     * Per ship: last x, y, facing, battle time, the game's own vx, vy, turn rate, updates in a row off.
+     */
+    private final Map<Integer, float[]> moveSeen = new HashMap<Integer, float[]>();
+    private final java.util.Set<String> scriptMovedHulls = new java.util.HashSet<String>();
+    private int scriptMovedSent;
+
+    private void measuredMotion(int id, ShipAPI s, Snapshot.ShipState st) {
+        float[] pm = moveSeen.get(id);
+        if (pm == null) { pm = new float[8]; pm[3] = -1f; moveSeen.put(id, pm); }
+        float gvx = st.vx, gvy = st.vy, gw = st.angVel;
+        float dt = gameClock - pm[3];
+        if (pm[3] >= 0f && dt > 0.004f && dt < 0.5f) {
+            float ex = st.x - pm[0], ey = st.y - pm[1];
+            float px = 0.5f * (pm[4] + gvx) * dt, py = 0.5f * (pm[5] + gvy) * dt;
+            float off = (float) Math.hypot(ex - px, ey - py);
+            float mvx = ex / dt, mvy = ey / dt;
+            boolean leap = Math.hypot(mvx, mvy) > 4000f;
+            boolean apart = !leap && off > 15f + 0.1f * (float) Math.hypot(px, py);
+            pm[7] = apart ? Math.min(pm[7] + 1f, 10f) : leap ? 0f : Math.max(0f, pm[7] - 1f);
+            if (pm[7] >= 3f && apart) {
+                st.vx = mvx; st.vy = mvy;
+                float turned = (st.facing - pm[2]) % 360f;
+                if (turned > 180f) turned -= 360f; else if (turned < -180f) turned += 360f;
+                float mw = turned / dt;
+                if (Math.abs(turned - 0.5f * (pm[6] + gw) * dt) > 5f && Math.abs(mw) < 2000f) st.angVel = mw;
+                scriptMovedSent++;
+                try {
+                    String hull = s.getHullSpec().getHullId();
+                    if (scriptMovedHulls.add(hull)) {
+                        Global.getLogger(WingmanHostPlugin.class).info("Wingman: " + hull + " (" + s.getName() + ") is moved by a script: its speed in the game ("
+                                + Math.round(Math.hypot(gvx, gvy)) + ") is not how it moves (" + Math.round(Math.hypot(mvx, mvy)) + "); joiners get the speed as measured");
+                        if (Timeline.on(this)) Timeline.line().append("E ").append(Timeline.ms(gameClock)).append(" scripted ").append(id).append(' ').append(hull).append('\n');
+                    }
+                } catch (Throwable t) { /* named or not, it is sent as measured */ }
+            }
+        }
+        pm[0] = st.x; pm[1] = st.y; pm[2] = st.facing; pm[3] = gameClock; pm[4] = gvx; pm[5] = gvy; pm[6] = gw;
+    }
+
+    /**
      * What a joiner was last told about one ship or missile. From this the host can work out where the joiner
      * believes it is right now (it keeps moving at the speed it was last given), and only send an update when
      * the real thing has strayed from that, or changed in some other way. This is "dead reckoning".
@@ -620,7 +669,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanHostPlugin.class).info("Wingman traffic (host, " + session.getPlayers().size() + " joined, " + ships
                         + " ships, " + fighters + " fighters, " + missilesById.size() + " missiles, " + rate + " of " + cfg.snapshotRate
                         + " updates/s, " + pc[2] + " ship/missile states left out as guessed right so far, " + aimChanges + " point defense aims sent, "
-                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic + sentWhyReport());
+                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields"
+                        + (scriptMovedSent > 0 ? ", " + scriptMovedSent + " ship states sent with the speed as measured (moved by a script: " + scriptMovedHulls + ")" : "")
+                        + "): " + traffic + sentWhyReport());
                 String limits = session.describeLimitsNow();
                 if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
                 String links = session.describeLinks();
@@ -1751,6 +1802,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             st.vy = s.getVelocity().y;
             st.facing = s.getFacing();
             st.angVel = s.getAngularVelocity();
+            measuredMotion(id, s, st);
             st.hull = s.getMaxHitpoints() <= 0 ? 1f : s.getHitpoints() / s.getMaxHitpoints();
             st.cr = s.getCurrentCR();
             FluxTrackerAPI flux = s.getFluxTracker();

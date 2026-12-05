@@ -4,6 +4,13 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Ships moved by a mod's script no longer jitter on joiners.** A ship a script moves (drones held in formation,
+  a ship towed or carried along) has a speed in the game that isn't how it actually moves. A joiner guessed on
+  from that speed between updates and was put back at each update: the timeline showed such ships thrown 100-700
+  units to and fro every 0.3 s with their heading flipping, while every update arrived on time (and each update
+  counted as a "jump seen in the host's figures"). The host now measures how each ship actually moved; where that
+  disagrees with the game's speed several updates running, the measured speed and turn rate are sent instead. The
+  host's log names such hulls once ("... is moved by a script") and counts them in its traffic line.
 - **Old updates are passed over.** A joiner took any update that arrived, also one older than an update already
   in (an update sent again after a loss, or one that came the other way round the network): others' ships were
   put back where they had been a moment before, then forward again, and the smoothing took it for a jump (ships
