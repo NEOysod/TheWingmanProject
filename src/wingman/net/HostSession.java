@@ -113,6 +113,8 @@ public final class HostSession {
         public final Pacer pacer = new Pacer();
         /** This battle's line test sent (see settling). */
         public boolean probed;
+        /** Bytes of messages that may be lost sent to this player by UDP (Udp.extra): beside the updates on the road. */
+        volatile long extraBytesOut;
         /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
         long udpKeyAt;
         int udpKeyTick = -1, udpKeysHeld, udpStalls;
@@ -876,7 +878,7 @@ public final class HostSession {
             }
             if (p.udp) {
                 // sized to what the road to them carries, by the joiner's reports (see Pacer); none while nothing queues
-                p.pacer.step(now, p.budget.need(), p.conn.rttMs(), p.conn.streamBytesOut());
+                p.pacer.step(now, p.budget.need(), p.conn.rttMs(), p.conn.streamBytesOut() + p.extraBytesOut); // (the stream and the effects by UDP: the rest of the road)
                 p.budget.autoLimit = p.pacer.limit;
             } else if (p.pacer.limit > 0) {
                 p.pacer.limit = 0;

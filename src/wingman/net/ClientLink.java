@@ -299,8 +299,11 @@ public final class ClientLink {
         if (u == null) return udpProblem.isEmpty() ? "UDP not offered by the host" : "no UDP: " + udpProblem;
         return (u.up ? (u.sendControlsHere ? "UDP in use" : "UDP open, host is using TCP") : "UDP: no answer from the host yet")
                 + ", " + u.updatesIn + " updates in " + u.piecesIn + " pieces by UDP so far, " + u.incomplete + " never completed"
-                + (u.road.worstQueuedMs > 0 ? "; queued on the way: " + u.road.queuedMs + " ms now, at worst " + takeWorst(u.road) + " ms" : "");
+                + (u.road.worstQueuedMs > 0 ? "; queued on the way: " + u.road.queuedMs + " ms now, at worst " + takeWorst(u.road) + " ms" : "")
+                + takeBig(u.road);
     }
+
+    private static String takeBig(Udp.Road r) { String b = r.bigNote; r.bigNote = null; return b == null ? "" : " (" + b + ")"; }
 
     private static int takeWorst(Udp.Road r) { int w = r.worstQueuedMs; r.worstQueuedMs = 0; return w; }
 

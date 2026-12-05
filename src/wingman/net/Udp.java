@@ -83,6 +83,9 @@ public final class Udp {
         private long floor = Long.MAX_VALUE, floorAt, windowStart;
         private long windowLeast = Long.MAX_VALUE;
         private int windowBytes;
+        private long bigNotedAt;
+        /** The latest window that came seconds late, for the log (then cleared). */
+        public volatile String bigNote;
         /** The latest window's queue (ms) and arrival rate (bytes a second), for the log. */
         public volatile int queuedMs, bytesPerSecond, worstQueuedMs;
 
@@ -124,6 +127,7 @@ public final class Udp {
             }
             queuedMs = q; bytesPerSecond = rate;
             if (q > worstQueuedMs) worstQueuedMs = q;
+            if (q > 2000 && now - bigNotedAt > 10000) { bigNotedAt = now; bigNote = "a window of " + windowBytes + " bytes came in " + q + " ms over the promptest pieces ever (the host's send times against this PC's clock)"; }
             windowStart = now; windowLeast = Long.MAX_VALUE; windowBytes = 0;
             return new int[] { q, rate };
         }
@@ -321,6 +325,7 @@ public final class Udp {
             queue(new DatagramPacket(b, b.length, (SocketAddress) where));
             NetStats.sent(type, b.length);
             extrasSent++;
+            p.extraBytesOut += b.length;
             return true;
         }
 

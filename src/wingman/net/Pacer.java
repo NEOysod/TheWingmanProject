@@ -95,6 +95,16 @@ public final class Pacer {
             fresh = false;
             return;
         }
+        // A queue the round trip doesn't show isn't there. The joiner's measure compares the two PCs' clocks; when
+        // either clock is set (Windows setting its time: a step of seconds, any time) the measure is off by that
+        // much from then on. Dec 6: "worst queue 13,299 ms" with the round trip at 285, updates paced down to the
+        // floor for nothing, and ships jumping between too few updates. A real queue on the way to the joiner
+        // shows in the round trip as well (same road), so the measure is held to what the round trip allows.
+        if (rttMs > 0) {
+            if (rttLeast <= 0 || rttMs < rttLeast || now - rttLeastAt > 60000) { rttLeast = rttMs; rttLeastAt = now; }
+            int allowed = Math.max(0, rttMs - rttLeast) + 150;
+            if (q > allowed) { if (q - allowed > 1000) clockSteps++; q = allowed; }
+        }
         if (probeBest > 0) {
             tested = probeBest;
             carries = probeBest;
@@ -140,6 +150,10 @@ public final class Pacer {
 
     private int carries, queuedAtCut;
     private boolean seeded;
+    private int rttLeast;
+    private long rttLeastAt;
+    /** Reports of a queue the round trip didn't show (over a second more: a clock set on either PC), for the log. */
+    public int clockSteps;
     private long streamAt, streamWas;
     private float streamRate = -1f;
     /** What the road carries in all, as last seen while queued (update pieces arriving + the stream beside them). */
@@ -153,7 +167,9 @@ public final class Pacer {
         int c = cuts, w = worstMs;
         cuts = 0; worstMs = 0;
         if (limit == 0 && c == 0 && w < ON_MS) return null;
+        String steps = clockSteps > 0 ? ", " + clockSteps + " reports of a queue the round trip didn't show (a PC's clock set?) held to it" : "";
+        clockSteps = 0;
         return (limit > 0 ? "paced to " + limit / 1024 + " KB/s" : "not paced now") + " (worst queue on the way " + w + " ms, arriving "
-                + arriving / 1024 + " KB/s" + (c > 0 ? ", lowered " + c + " times" : "") + ")";
+                + arriving / 1024 + " KB/s" + (c > 0 ? ", lowered " + c + " times" : "") + steps + ")";
     }
 }

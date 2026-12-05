@@ -175,6 +175,29 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     // Ready check: 0 = waiting for the host's own deployment, 1 = holding the battle paused, 2 = battle running.
     private int readyPhase = 2;
     private long settlingSince;
+
+    // This PC's frames, for the links line: a host that falls under 30 frames a second sends fewer updates and runs
+    // its battle slow, and every joiner's ships move in steps between them (no setting of the network's helps).
+    private long fwLast, fwStart, fwWorst;
+    private int fwFrames;
+    private float fwBattle;
+    private void frameWatch(float amount) {
+        long n = System.nanoTime();
+        if (fwStart == 0) fwStart = n;
+        else { long d = n - fwLast; if (d > fwWorst) fwWorst = d; }
+        fwLast = n;
+        fwFrames++;
+        fwBattle += amount;
+    }
+    private String frameReport() {
+        long span = fwLast - fwStart;
+        if (span <= 0 || fwFrames < 2) return "no frames counted";
+        float secs = span / 1e9f;
+        String r = Math.round(fwFrames / secs) + " frames a second, slowest " + (fwWorst / 1000000L) + " ms, battle time at "
+                + Math.round(100f * fwBattle / secs) + "% of real time (paused time included)";
+        fwStart = 0; fwFrames = 0; fwWorst = 0; fwBattle = 0f;
+        return r;
+    }
     private boolean settleNoted, enterHeld;
     private Lobby lobby = new Lobby();
     private long lastLobbyMillis;
@@ -207,6 +230,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 if (!start()) return;
             }
             gameClock += amount; // battle time: stands still while paused, runs fast or slow with the battle
+            frameWatch(amount);
             tellPace();
             step();
             keepRunningInCommandMap();
@@ -563,7 +587,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 String limits = session.describeLimitsNow();
                 if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
                 String links = session.describeLinks();
-                if (links != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman links: " + links);
+                if (links != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman links: " + links + "; this PC: " + frameReport());
                 String agent = AgentGate.report();
                 if (agent != null) Global.getLogger(WingmanHostPlugin.class).info(agent);
             }
