@@ -14,7 +14,10 @@ import com.fs.starfarer.api.Global;
  *   U hostMs player tick bytes paced queuedMs    an update sent to a player (its size; the pacing then)
  * Joiner lines:
  *   A hostMs wallMs tick late stale              an update arrived (its host time; how late; 1 if older than one held)
- *   J showMs wallMs newestMs pace                where this PC is showing (host time) and the newest update's time
+ *   J showMs wallMs newestMs pace moved frames   where this PC is showing (host time) and the newest update's time;
+ *                                                copies the game moved over 3 units after Wingman placed them, of all
+ *                                                copy-frames since the last J line
+ *   D showMs id dx dy ms | ...                   one such move, with what might explain it (see the client's drift())
  *   S showMs id x y facing newestMs state        where a ship was shown; state i: between updates, e: guessed on
  *                                                past the newest, c: the newest said nothing of it (carried)
  *   E hostMs what...                             an event: a snap, a pace change, a gap in updates

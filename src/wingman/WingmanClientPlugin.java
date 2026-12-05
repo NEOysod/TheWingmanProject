@@ -2943,11 +2943,19 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             org.lwjgl.opengl.GL11.glPopAttrib();
         }
         long age = lastSnapWall == 0 ? -1 : System.currentTimeMillis() - lastSnapWall;
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - vizDriftAt >= 1000) {
+            vizDriftShare = vizDriftN == 0 ? -1f : (float) vizDriftMoved / vizDriftN;
+            vizDriftShown = (float) Math.sqrt(vizDriftWorst);
+            vizDriftN = 0; vizDriftMoved = 0; vizDriftWorst = 0f; vizDriftAt = nowMs;
+        }
         String[] text = {
             "SYNC VIEW (F9)   shown " + Math.round(1000f * (clock - show)) + " ms in the past   newest update " + (age < 0 ? "none" : age + " ms ago")
                     + "   pace " + Math.round(pace * 100f) + "%",
             "updates " + Math.round(vizRate) + "/s   passed over as old " + staleUpdates + "   ships: " + nGreen + " between updates, " + nYellow + " guessed on, "
                     + nRed + " guessed on long, " + nGrey + " not in the newest",
+            "moved by this PC's game between frames (drawn off where Wingman put them): "
+                    + (vizDriftShare < 0f ? "-" : Math.round(vizDriftShare * 100f) + "% of ships each frame, worst " + Math.round(vizDriftShown) + " units"),
         };
         boolean pushed = Style.push();
         try {
@@ -5281,7 +5289,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         tlLast = show;
         long t = Timeline.ms(show);
         Timeline.line().append("J ").append(t).append(' ').append(System.currentTimeMillis()).append(' ').append(Timeline.ms(newestHostTime))
-                .append(' ').append(Math.round(pace * 100f)).append('\n');
+                .append(' ').append(Math.round(pace * 100f)).append(' ').append(driftMoved).append(' ').append(driftFrames).append('\n');
+        driftMoved = 0; driftFrames = 0;
         for (Puppet pp : puppets.values()) {
             if (pp.ship == null || !engine.isEntityInPlay(pp.ship) || pp.ship.isHulk()) continue;
             float newest = pp.track.empty() ? -1f : pp.track.newestTime();
@@ -5295,6 +5304,48 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         }
         Timeline.tick();
     }
+
+    /**
+     * The timeline's frame-by-frame record of what the game did to a copy between Wingman placing it and the next
+     * frame (that is where it was drawn): Wingman's own placement is right (S lines), yet players saw every ship
+     * flicker, so whatever moves copies after it must be caught in the act. A "D" line for each copy the game
+     * moved over 3 units from where it was left (all of them for one frame in ten, the worst 40 otherwise):
+     *   D showMs id dx dy frameMs | speed set, speed now, its top speed here | ship time mult, the battle's time
+     *   mult | AI here (1/0), system on, phased, retreating, collision class
+     */
+    private void drift(Puppet pp, ShipAPI ship, Vector2f loc, float since) {
+        if (driftClock != clock) { driftClock = clock; driftLines = 0; driftBudget = (++driftFrameNo % 10) == 0 ? 40 : 5; }
+        float ex = loc.x - (pp.setX + pp.setVx * since), ey = loc.y - (pp.setY + pp.setVy * since);
+        float e2 = ex * ex + ey * ey;
+        driftFrames++;
+        vizDriftN++;
+        if (e2 > 9f) { driftMoved++; vizDriftMoved++; if (e2 > vizDriftWorst) vizDriftWorst = e2; }
+        if (e2 <= 9f || driftLines >= driftBudget || !Timeline.on(this)) return;
+        driftLines++;
+        try {
+            Vector2f v = ship.getVelocity();
+            StringBuilder b = Timeline.line();
+            b.append("D ").append(Timeline.ms(showingHostTime())).append(' ').append(pp.netId).append(' ');
+            Timeline.num(b, ex).append(' ');
+            Timeline.num(b, ey).append(' ').append(Math.round(since * 1000f)).append(" | ");
+            Timeline.num(b, (float) Math.hypot(pp.setVx, pp.setVy)).append(' ');
+            Timeline.num(b, v.length()).append(' ');
+            Timeline.num(b, ship.getMaxSpeed()).append(" | ");
+            Timeline.num(b, ship.getMutableStats().getTimeMult().getModifiedValue()).append(' ');
+            Timeline.num(b, engine.getTimeMult().getModifiedValue()).append(" | ");
+            b.append(ship.getShipAI() != null ? 1 : 0).append(' ')
+                    .append(ship.getSystem() != null && ship.getSystem().isActive() ? 1 : 0).append(' ')
+                    .append(ship.isPhased() ? 1 : 0).append(' ')
+                    .append(ship.isRetreating() ? 1 : 0).append(' ')
+                    .append(ship.getCollisionClass()).append(' ').append(ship.getHullSpec().getHullId()).append('\n');
+        } catch (Throwable t) { /* a line short */ }
+    }
+    private int driftLines, driftFrames, driftMoved, driftBudget = 5, driftFrameNo;
+    /** For the sync view, over the last second: copy-frames, of them moved by the game after placing, the worst (squared). */
+    private int vizDriftN, vizDriftMoved;
+    private float driftClock = -1f;
+    private float vizDriftWorst, vizDriftShare = -1f, vizDriftShown;
+    private long vizDriftAt;
 
     /** An event in the timeline (a snap, a pace change, a gap in updates), at the host time shown. */
     void timelineEvent(String what) {
@@ -5613,6 +5664,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         float ax = clampAcc(t.ax, t.vx, t.vy), ay = clampAcc(t.ay, t.vx, t.vy);
         float tx = t.x + (t.vx + 0.5f * ax * aa) * age, ty = t.y + (t.vy + 0.5f * ay * aa) * age;
         Vector2f loc = ship.getLocation();
+        if (!own && !pp.module && amount > 0f && clock - pp.setAt < 0.1f) drift(pp, ship, loc, clock - pp.setAt);
         // Pushed by this game since last frame (a collision with another copy, our ship or an asteroid, an
         // explosion here, its speed clamped here)? Taken back: the host's collisions decide where the real ship
         // goes, and arrive with the updates; one made here only fought them, and ships touching shook.
