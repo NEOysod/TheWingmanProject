@@ -48,6 +48,7 @@ public class PingStress {
     public static void main(String[] a) throws Exception {
         long oneWay = Long.parseLong(a[0]); double rate = Double.parseDouble(a[1]); int queueKB = Integer.parseInt(a[2]);
         double loss = Double.parseDouble(a[3]) / 100; int ships = Integer.parseInt(a[4]), missiles = Integer.parseInt(a[5]); int secs = Integer.parseInt(a[6]); int keyEvery = a.length > 7 ? Integer.parseInt(a[7]) : 0;
+        final int reliableKB = Integer.getInteger("reliableKB", 1); // reliable messages a second (KB, incompressible), as armor, launches, descriptions
         boolean controlling = a.length > 8 && a[8].equals("fly"); boolean viaTcp = a.length > 9 && a[9].equals("tcp");
         int port = 25311;
         HostSession host = HostSession.getOrStart(port, 4, 30, "Host", NetTest.MODS, HostSession.MOD_CHECK_CONTENT);
@@ -98,7 +99,7 @@ public class PingStress {
                 nextCtl += 16; ctl.seq++; ctl.flags = (ctl.seq / 30) % 2 == 0 ? InputState.ACCEL : InputState.ACCEL | InputState.FIRE; ctl.facing = (ctl.seq * 3) % 360; ctl.mouseX = ctl.seq; 
                 link.sendControls(ctl.encode(), wd.ackEpoch(), wd.ackTick());
             }
-            if (now >= nextChat) { nextChat += 200; for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, new byte[300]); } // a few KB/s of reliable messages
+            if (now >= nextChat) { nextChat += 50; byte[] junk = new byte[reliableKB * 1024 / 20]; noise.nextBytes(junk); for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, junk); } // reliable messages
             Conn lc = link.getConn();
             if (lc == null) break;
             Conn.Packet tp;

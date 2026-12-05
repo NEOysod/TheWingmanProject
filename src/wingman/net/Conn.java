@@ -63,6 +63,20 @@ public final class Conn {
     }
 
     /** True if this connection runs on UDP alone. */
+    /** Bytes sent so far on a UDP-only connection's stream (0 on TCP, which goes its own way). */
+    public long streamBytesOut() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).bytesOut : 0L; }
+
+    /** How long the oldest message has waited to get out (ms): in our queue, in a write, or in the UDP stream. */
+    public int waitingMs() {
+        long now = System.currentTimeMillis(), w = 0;
+        Packet head = outbox.peek();
+        if (head != null) w = Math.max(w, now - head.at);
+        long stuck = writeStartedAt;
+        if (stuck != 0) w = Math.max(w, now - stuck);
+        if (datagrams) w = Math.max(w, ((ReliableUdp.Stream) io).waitingMs(now));
+        return (int) Math.min(Integer.MAX_VALUE, w);
+    }
+
     /** On a connection by UDP alone, how its stream is faring (see ReliableUdp.Stream.describe); else null. */
     public String describeStream() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).describe() : null; }
 

@@ -870,7 +870,7 @@ public final class HostSession {
             }
             if (p.udp) {
                 // sized to what the road to them carries, by the joiner's reports (see Pacer); none while nothing queues
-                p.pacer.step(now, p.budget.need(), p.conn.rttMs());
+                p.pacer.step(now, p.budget.need(), p.conn.rttMs(), p.conn.streamBytesOut());
                 p.budget.autoLimit = p.pacer.limit;
             } else if (p.pacer.limit > 0) {
                 p.pacer.limit = 0;
@@ -1024,6 +1024,25 @@ public final class HostSession {
     }
 
     /** True if this player is packed for alone: sharing is off, or their updates may be cut down (see Budget). */
+    /**
+     * Each joiner's link as this host sees it, for the log every two minutes: its round trip (the ping the joiner
+     * sees, from this end), on a UDP-only connection the stream's state (how much waits to go: hits, launches and
+     * the like queue there), and the pacing of its updates. Null with nobody joined.
+     */
+    public String describeLinks() {
+        StringBuilder sb = new StringBuilder();
+        for (Player p : players) {
+            sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": round trip ").append(p.conn.rttMs()).append(" ms");
+            int w = p.conn.waitingMs();
+            if (w > 0) sb.append(", oldest message waiting to go ").append(w).append(" ms");
+            String st = p.conn.describeStream();
+            if (st != null) sb.append(", by UDP alone: ").append(st);
+            String paced = p.pacer.describe();
+            if (paced != null) sb.append(", updates ").append(paced);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
     /** How long to wait for an update in full sent by UDP to be acknowledged before sending another (ms). */
     static long keyWait(int rttMs) { return rttMs < 0 ? 1000 : Math.max(400, Math.min(2000, rttMs + 250)); }
 

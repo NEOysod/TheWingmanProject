@@ -56,7 +56,15 @@ public final class Pacer {
     private volatile boolean fresh;
 
     /** Game thread, each update: takes in a new report if any. need: what the battle's updates need (bytes a second). */
-    public void step(long now, float need, int rttMs) {
+    public void step(long now, float need, int rttMs, long streamBytes) {
+        // the connection's own stream on the same road (UDP alone): hits, launches, descriptions. What arrives of
+        // the updates while queued is the road less what the stream took; the updates are aimed at what is left.
+        if (streamAt == 0) { streamAt = now; streamWas = streamBytes; }
+        else if (now - streamAt >= 500) {
+            float r = (streamBytes - streamWas) * 1000f / (now - streamAt);
+            streamRate = streamRate < 0 ? r : streamRate * 0.5f + r * 0.5f;
+            streamAt = now; streamWas = streamBytes;
+        }
         if (!fresh) return;
         fresh = false;
         step(now, queuedMs, arriving, need, rttMs);
@@ -74,7 +82,7 @@ public final class Pacer {
             // (A new spell of queueing - two reports over after one not - is lowered for at once too.)
             if (limit == 0 || over == 2 || (now - cutAt > Math.max(500, rttMs + 250) && q > queuedAtCut * 0.8f)) {
                 float share = Math.max(0.5f, Math.min(0.85f, 0.9f - q / 2000f)); // the longer the queue, the faster it drains
-                int target = (int) (carries * raw * share);
+                int target = (int) (forUpdates(share) * raw);
                 limit = Math.max(FLOOR, limit == 0 || target < limit ? target : (int) (limit * 0.85f));
                 cutAt = now;
                 queuedAtCut = q;
@@ -83,9 +91,9 @@ public final class Pacer {
         } else if (limit > 0 && q <= ON_MS && now - cutAt >= 1000 && now - steeredAt >= 500 && wireRate > 0) {
             // Not queued: steer what goes out (wire bytes, which is what the road takes; the limit counts update
             // bytes, which compress more or less as the battle goes) to 90% of what the road was seen to carry, and
-            // feel upward 2% each half second while nothing queues (others on the road may have stopped).
-            if (q < CLEAR_MS) carries = (int) (carries * 1.02f);
-            float aim = carries * (q < CLEAR_MS ? 0.9f : 0.8f);
+            // feel upward 1% a second while nothing queues (others on the road may have stopped).
+            if (q < CLEAR_MS) carries = (int) (carries * 1.005f); // (1% a second: 4% overshot within ten seconds, a queue each time)
+            float aim = forUpdates(q < CLEAR_MS ? 0.9f : 0.8f);
             float f = Math.max(0.8f, Math.min(1.1f, aim / Math.max(1f, wireRate)));
             limit = Math.max(FLOOR, (int) (limit * f));
             steeredAt = now;
@@ -94,6 +102,12 @@ public final class Pacer {
     }
 
     private int carries, queuedAtCut;
+    private long streamAt, streamWas;
+    private float streamRate = -1f;
+    /** What the road carries in all, as last seen while queued (update pieces arriving + the stream beside them). */
+    private int road() { return carries + (int) Math.max(0f, streamRate); }
+    /** Of that, what is left for the updates when aiming at a share of the road (wire bytes a second). */
+    private float forUpdates(float share) { return Math.max(FLOOR / 2f, road() * share - Math.max(0f, streamRate)); }
     private long steeredAt;
 
     /** For the log (null if nothing to say). */

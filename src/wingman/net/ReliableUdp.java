@@ -119,8 +119,12 @@ public final class ReliableUdp {
             return b;
         }
 
+        /** Bytes this stream has sent (data, resends, acks): the share of the road it takes beside the updates. */
+        public volatile long bytesOut;
+
         private void out(byte[] b) {
             lastSentAt = System.currentTimeMillis();
+            bytesOut += b.length;
             if (testLoss > 0 && Math.random() < testLoss) return;
             wire.send(b, peer);
         }
@@ -257,7 +261,9 @@ public final class ReliableUdp {
                     inFlightBytes -= s.data.length;
                     it.remove();
                     any = true;
-                    cwnd += cwnd < ssthresh ? 1.0 : 1.0 / cwnd;
+                    // grows only while it is being used (half full or more): with losses no longer cutting it, a
+                    // connection that sends little would otherwise grow a window it has never tried
+                    if (inFlight.size() + 1 >= cwnd * 0.5) cwnd += cwnd < ssthresh ? 1.0 : 1.0 / cwnd;
                     if (cwnd > CWND_MAX) cwnd = CWND_MAX;
                 }
             }
@@ -276,7 +282,7 @@ public final class ReliableUdp {
         }
 
         /** The lowest round trip of late (ms; slowly forgotten, so a changed route is learned): the road empty. */
-        private double minRtt = -1;
+        private double minRtt = -1, bucketMin = -1, prevBucketMin = -1;
         private long minRttAt, queueCutAt;
         public volatile long queueCuts;
 
@@ -285,7 +291,12 @@ public final class ReliableUdp {
             long now = System.currentTimeMillis();
             if (srtt < 0) { srtt = r; rttvar = r / 2.0; }
             else { rttvar = 0.75 * rttvar + 0.25 * Math.abs(srtt - r); srtt = 0.875 * srtt + 0.125 * r; }
-            if (minRtt < 0 || r <= minRtt || now - minRttAt > 10000) { minRtt = r; minRttAt = now; }
+            // The road's own round trip: the least over the last 30-60 s (two buckets), so a queue that stands for
+            // a while is still seen as a queue. (Until Dec 5 the least was simply replaced every 10 s, and a queue
+            // standing that long became "the road's own": no more shrinking for it, losses taken for bad luck.)
+            if (minRttAt == 0 || now - minRttAt > 30000) { prevBucketMin = bucketMin; bucketMin = r; minRttAt = now; }
+            else if (r < bucketMin) bucketMin = r;
+            minRtt = prevBucketMin < 0 ? bucketMin : Math.min(bucketMin, prevBucketMin);
             // Filling a queue on the way (a router's, a VPN's), not the road: the round trip climbs while nothing is
             // lost yet, and waiting for a loss to back off (as TCP does) means seconds of backlog first. So the window
             // shrinks a little each round trip while the round trip stands well over the road's own, and grows again
@@ -304,6 +315,13 @@ public final class ReliableUdp {
 
         private void cut(long now) {
             if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
+            // A loss with no queue on the way (the round trip at the road's own) is bad luck on a long road, not a
+            // full one: sent again, the window kept. Cutting for each (to 70%, floored at 12 segments) held a
+            // connection to ~50 KB/s at a 300 ms round trip with 2% loss, and a battle's hits, launches and
+            // descriptions backed up behind it for seconds (Dec 5: the round trip to 10 s, missiles that wouldn't
+            // fire). A full road shows as a queue first (see the delay cut in acked), and the updates by UDP,
+            // the bulk, are paced by the joiner's reports of that queue.
+            if (minRtt > 0 && srtt > 0 && srtt < minRtt + Math.max(40, minRtt * 0.25)) { lossesKept++; return; }
             lastCutAt = now;
             lossCuts++;
             // To 70% (as CUBIC, Windows' own TCP), not half: on a long link a lost datagram is more often bad luck
@@ -357,13 +375,13 @@ public final class ReliableUdp {
         /** Round trip as measured (ms), or -1. */
         int rttMs() { return srtt < 0 ? -1 : (int) srtt; }
 
-        public volatile long timeouts, lossCuts;
+        public volatile long timeouts, lossCuts, lossesKept;
 
         /** For the traffic lines: how this connection is faring. */
         synchronized String describe() {
-            return String.format("round trip %d ms (least %d), window %d, %d KB in flight, %d KB waiting%s, %d sent again (%d timed out), %d cuts for loss, %d for delay",
+            return String.format("round trip %d ms (least %d), window %d, %d KB in flight, %d KB waiting%s, %d sent again (%d timed out), %d cuts for loss (%d losses with no queue: window kept), %d for delay",
                     (int) srtt, (int) minRtt, (int) cwnd, inFlightBytes / 1024, unsentBytes / 1024,
-                    unsentSince == 0 ? "" : " (" + (System.currentTimeMillis() - unsentSince) + " ms)", retransmits, timeouts, lossCuts, queueCuts);
+                    unsentSince == 0 ? "" : " (" + (System.currentTimeMillis() - unsentSince) + " ms)", retransmits, timeouts, lossCuts, lossesKept, queueCuts);
         }
     }
 

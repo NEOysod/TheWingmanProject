@@ -557,6 +557,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                         + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic + sentWhyReport());
                 String limits = session.describeLimitsNow();
                 if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
+                String links = session.describeLinks();
+                if (links != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman links: " + links);
                 String agent = AgentGate.report();
                 if (agent != null) Global.getLogger(WingmanHostPlugin.class).info(agent);
             }
