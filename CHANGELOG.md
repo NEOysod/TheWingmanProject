@@ -2,8 +2,62 @@
 
 ## Next (on the test branch)
 
-Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds, and either branch's protocol 68, can't play with it).
+Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds, and either branch's protocol 68 or 69, can't play with it).
 
+- **A stall on the road no longer sends ships flying off and snapping back.** When updates stopped for a second or
+  two (a road holding everything up, then delivering it in one burst), others' ships were guessed on for up to a
+  second at their last speed, then put straight to the burst's news in one frame. Now:
+  - Nothing is shown more than a quarter of a second past the newest update: ships coast to a halt there, where
+    the guess is still good.
+  - When the shown moment is behind where it should be (after a stall, or when the link's delay falls) it runs
+    faster, up to 4 times, through the updates that arrived, and slower when the delay rises: ships slide into
+    place instead of jumping. Only a change of over 3 s is still made at once.
+  - Test (a 1.5 s stall, a ship circling at 250 units a second): the worst one-frame move was 133 units, now 16
+    (its own motion at 4x). With updates arriving steadily nothing changes.
+  - The joiner's log says how often ("other ships held ... for N frames, caught up smoothly over N frames").
+- **Ships no longer flicker between the host's position and an old guess in busy fights at high ping.** Each update
+  is built on the last one the joiner confirmed, a round trip old. In a busy fight only some ships fit in each
+  update, and a ship left out arrives "carried": guessed on from that round-trip-old update (from the last time
+  it was real in the chain of confirmed updates, which can be far older). So a ship sent for real in one update
+  went back to the old guess in the next and forward again in the one after, every ship many times a second:
+  unseen at low ping, hundreds of units at 200+ ms. Now:
+  - Both ends note which real state each guess is built on (no extra bytes). A guess built on an older real
+    state than the joiner already holds is never taken; the ship is carried on from its newest real state.
+  - Guessing follows a ship's curve: acceleration across its path turns it (most of a fight is ships circling and
+    strafing), acceleration along it is used for a quarter of a second as before. Measured from the real states
+    themselves, the same way on both ends.
+  - When not everything fits, the host sends first the ships the joiner shows furthest off, judged by that same
+    guess from the newest state it sent, not from the round-trip-old one.
+  - Test (60 ships, cut to 6 KB/s, 300 ms round trip): 99% of the time within 999 units before, within 3 units
+    now (33 ms: within 1). The joiner's traffic line counts the old guesses passed over.
+- **Enemies fleeing off the map's edge no longer lurch about on joiners.** A joiner's game keeps a ship that isn't
+  retreating inside the map, and its copy of a retreating enemy wasn't marked as retreating: an enemy leaving by
+  the top edge at 600 units a second was held back there and put forward by every update, to and fro by up to
+  1,100 units. (The Dec 6 timelines, host and joiner lined up: inside the map the joiner's copies were within
+  15 units of the host's ships nine times in ten; every large error was a ship at or past the edge.) The host
+  now marks retreating ships in its updates, and the joiner's copy retreats too; one that leaves the map here a
+  moment before the host says so is not rebuilt. Earlier builds ignore the mark, so this needs no new protocol.
+- **Ships moved by a mod's script** (a safeguard; the jitter first put down to it was the edge, above): a ship a script moves (drones held in formation,
+  a ship towed or carried along) has a speed in the game that isn't how it actually moves. A joiner guessed on
+  from that speed between updates and was put back at each update: the timeline showed such ships thrown 100-700
+  units to and fro every 0.3 s with their heading flipping, while every update arrived on time (and each update
+  counted as a "jump seen in the host's figures"). The host now measures how each ship actually moved; where that
+  disagrees with the game's speed several updates running, the measured speed and turn rate are sent instead. The
+  host's log names such hulls once ("... is moved by a script") and counts them in its traffic line.
+- **Old updates are passed over.** A joiner took any update that arrived, also one older than an update already
+  in (an update sent again after a loss, or one that came the other way round the network): others' ships were
+  put back where they had been a moment before, then forward again, and the smoothing took it for a jump (ships
+  flicking between two places, "the new one is already old"). An update older than the newest already in is now
+  passed over (counted in the joiner's traffic line: "N updates older than one already in passed over").
+- **Battle timeline** (Settings, Troubleshooting, "Record battle timeline", off by default): the host writes where
+  every ship truly was, ten times a second, its own frame times and each update sent; a joiner writes each update
+  that arrived (how late, whether passed over as old), where it showed every ship, and its snaps, gaps and pace
+  changes. Files `saves/common/wingman_tl_[host|joiner]_[time]_[n]`, about ten seconds each; they line up on the
+  host's battle time. `tools/timeline_compare.py` lines the two up, second by second.
+- **Sync view** (F9 on a joiner, in battle): a + where the host's newest update had each ship, a line to where it
+  is shown, coloured by state (green between updates, yellow guessed on, red guessed on for over 0.3 s, grey left
+  out of the newest update), and at the top left how far in the past ships are shown, the newest update's age,
+  updates a second and updates passed over.
 - **Friend refit: filters and sort, as the Refit Filters mod has them.** With a weapon slot or a fighter bay picked,
   a FILTERS & SORT block sits over the cards (click its head to fold it; it starts folded on a short screen):
   KIN / HE / EN / FRAG, PROJ / BEAM, PD / NON-PD, AMMO / NO AMMO (wings: their craft weapons' damage types, and
@@ -51,6 +105,31 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds, and 
 - **What hull mods and skills really do.** Hovering a hull mod (fitted, in the add list, or on the lobby's ship card) or an officer's skill (on the ship card, or a level-up card) now shows, under its description, what it changes on that ship: each number before and after, green for better and red for worse, worked out by the game on a copy of the ship with its officer. Hull mods also show their S-mod effect as the game words it, and what building them in would add; skills show their effects per level and what elite adds. What only acts in battle, and the host's fleet-wide skills, can't be seen this way; the pop-up says so.
 - **Hull mod icons on the ship card.** The lobby's ship card shows the ship's hull mods as icons (S-mods framed in gold, d-mods in red) instead of a list of names.
 - **Updates by UDP are compressed too** (each on its own; by TCP they always were, with the connection). In a big battle about 13% smaller on the benchmark, more where many states repeat. Only to joiners whose Wingman reads them (they say so when UDP opens); the host's traffic line notes how much smaller they came out.
+- **A mod's battle script that fails on a joiner no longer closes the game.** Stillwel's crashed when a weapon mod's script (goat_ProjEveryFramePlugin) asked a copy's gun for a barrel it doesn't have. Scripts were only guarded from the battle after one had crashed; now, in a joiner's battle, a failing battle script is caught the first time, noted in the log, and switched off for the rest of that battle (the host's game, where it runs for real, decides what it does anyway).
+- **Updates are no longer paced down for a queue the round trip doesn't show.** In a three-player test (Dec 6) the joiners' reports had queues of 6-13 s while the round trip stood at 250-290 ms: the host paced them to 12-41 KB/s, a battle's updates cut to what mattered most, and ships moved in steps and jumped as they came back into an update. A real queue on the way to a joiner shows in the round trip too (the same road), so the queue reported is now held to how far the round trip stands over its least (+150 ms); the host's log counts the reports held so.
+- **The effects sent by UDP (shot fates and the rest) count in the pacing** as the road's other traffic, beside the connection's own (they were 10-11 KB/s a joiner, unseen by it).
+- **New in the logs:** the host's "Wingman links" line ends with this PC's frames a second, slowest frame and battle time against real time (a host under 30 frames a second sends fewer updates, and its joiners' ships move in steps whatever the network does); the joiner's UDP part notes any window of pieces that came in seconds late.
+- **The line test before the start read 1 KB/s in the first real test** (Dec 6, with Zyrith): any report that came in while the test ran was taken, the idle ones after the burst too. The joiner now marks the test's own measurement, and only that counts. Had the battle needed more than 1 KB/s and gone by the test alone, it would have started paced to the floor (12 KB/s); the pacing on queues, which works, took over.
+- **The ready check now gets each joiner's data across and tests their road before the battle starts** (NEOysod's idea). The start used to send everything at once (ships, fleets, descriptions, the campaign copy) and the battle began while it was still on its way, and on a road too narrow for the battle the first seconds piled up a queue before the pacing found out (a ping in the thousands for 10-20 s).
+  - Pressing Enter starts the battle once nothing is left waiting for any joiner and each road is tested; the host is told so if it takes a moment. Never held more than 20 s; Ctrl+Enter still starts at once.
+  - The test: 200 KB of filler sent by UDP in one burst; crossing the road's narrowest part spreads it to that part's speed, which the joiner measures and reports. The battle then starts with updates sized to the road if it needs more than that.
+  - The host's log says each joiner's tested speed and what was still waiting at the start.
+  - Test (road a quarter of what a 500-ship battle needs): the ready check took 4 s and measured 157 KB/s on a 160 KB/s road; the first seconds of the battle peaked at 481 ms instead of 3.6 s, then held at the road's own 250 ms.
+- **Connections by UDP alone (codes, playit) no longer choke on the battle's many small messages.** Behind every bad session since shot fates, effects and the rest were added: Zyrith's log showed 19 KB waiting for 32 s with almost nothing in flight, 31,000 packets sent again, the ping at 4 s and missiles waiting.
+  - Every small message the game writes (a hit, a launch, a shot fate: tens of bytes, 100+ a second in a battle) went out as a packet of its own, and the connection lets a number of packets, not bytes, travel at once: 20 of them carried 1-2 KB a round trip. Now small writes waiting to go are packed into full packets, as TCP does (which is why Radmin, by TCP, suffered less). Nothing waits for packing: a message goes at once whenever there is room.
+  - A packet was taken for lost after the round trip plus as little as nothing (the 200 ms floor was for the whole time, under the 300 ms round trip): on a steady link, any wobble sent hundreds again. Now it is the round trip plus at least 200 ms, as Linux's TCP.
+  - The messages that may be lost (shot fates, hits seen, effects, asteroids) now go by the UDP side road, like the updates, one datagram each (compressed), not on the connection where they held up what must arrive. Bigger ones (over 1150 bytes) still go on the connection.
+  - "Waiting" now means the oldest waiting message's age; it was the time since the queue last stood empty, so a queue that never emptied read as 32 s and every droppable message was skipped.
+- **The battle's speed no longer swings 83% to 110% and back.** The host tells joiners how fast its battle really runs, twice a second; that message could be dropped whenever the connection was backed up, and the joiner then judged from when updates arrived, over half a second, moving 70% of the way each time. Now it is never dropped, and when judging from arrivals the joiner looks over two seconds and moves a third of the way.
+- **The joiner's log names the host's Wingman build** (in the UDP part of the traffic line), and says if it is older or newer than its own. Hosts from before this build don't say.
+- **UDP-only connections (codes, playit): hits, launches and the ping no longer back up behind lost packets.** In a battle with Zyrith (300 ms away, joined by code) the ping climbed to 10 s, missiles wouldn't fire and everything but movement stopped answering, while updates by UDP arrived fine.
+  - Cause: everything that must arrive (hits, armor, missile launches, descriptions, the ping itself) goes on the connection's own reliable stream. Every lost packet cut its window to 70% (never under 12 packets), so at a 300 ms round trip with a few lost packets in 100 it carried about 50 KB/s. A big battle sends more than that, and the backlog grew without end: the host skipped 90 droppable messages a second, and the ping (answered at the back of that queue) went to seconds.
+  - Now a lost packet with no queue on the way (the round trip at the road's own) is just sent again, the window kept, as on a long road it is bad luck, not a full road. A full road still shrinks it (it shows as a queue first). The window grows only while it is used.
+  - The road's own round trip is now the least over 30-60 s; it was replaced every 10 s, so a queue standing that long passed for the road's own.
+  - The updates' pacing leaves room for this stream on the same road (what arrives while queued is the road less the stream; updates aim at what is left).
+  - Test (300 ms round trip, 2% loss, 60 KB/s of reliable messages beside the updates): before, 3 s and climbing; now 300-420 ms. Test with the road narrower than the updates as well (20 KB/s of reliable messages): settles to 270-380 ms.
+  - The host's log now has a "Wingman links" line every two minutes: each joiner's ping as seen from the host, how long the oldest message has waited to go, the stream's state, and the pacing.
+- **Joining by code is logged step by step** (no addresses): what the code holds, whether this PC has IPv6, how TCP to the host's IPv6 went, whether our own code was shown, and how UDP ended. The host's log says what kind of code it copied or let in. Until now a failed code join left only "connecting" and "disconnected".
 - **Big battles no longer make the ping climb on a narrow road: each joiner's updates are paced to what the road to them carries.** Built for 500 ships and fighters with 1,000 missiles.
   - The joiner measures how long update pieces wait in a queue on the way (each piece now carries when the host sent it; the least delay seen is the road's own, anything over it is queue) and tells the host four times a second, with how many KB/s arrive. A busy host PC doesn't show in this, unlike the old automatic limit's round trips.
   - While nothing queues, nothing changes: every update goes whole, however big. Once pieces queue over 150 ms, that joiner's updates are held under what was seen to arrive (further under the longer the queue, so it drains in seconds), then steered to 90% of it, feeling upward a little at a time, and let go once well over what the battle needs.

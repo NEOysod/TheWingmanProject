@@ -108,6 +108,55 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private final Map<Integer, FireTrack> fireTracks = new HashMap<Integer, FireTrack>();
 
     /**
+     * Ships a script moves (Dec 6 timeline: four ships shown thrown 100-700 units to and fro every 0.3 s, their
+     * heading flipping, while every update arrived on time). A mod that puts a ship where it wants it each frame
+     * (drones kept in formation, a ship towed, held or carried along) leaves the game's own speed for it at
+     * whatever its engines say, which is not how it moves. A joiner guesses on from that speed between updates:
+     * off one way, then put back at the next update, over and over, and each update looked like a jump (the
+     * "jumps seen in the host's figures" in a joiner's log). So the host measures how each ship actually moved
+     * since the last update; where that has disagreed with the game's speed several updates in a row, the
+     * measured speed (and turn rate) is what goes out. A ship moving as its speed says is not touched; nor is a
+     * single leap (a teleport: that is a jump, and is shown as one).
+     * Per ship: last x, y, facing, battle time, the game's own vx, vy, turn rate, updates in a row off.
+     */
+    private final Map<Integer, float[]> moveSeen = new HashMap<Integer, float[]>();
+    private final java.util.Set<String> scriptMovedHulls = new java.util.HashSet<String>();
+    private int scriptMovedSent;
+
+    private void measuredMotion(int id, ShipAPI s, Snapshot.ShipState st) {
+        float[] pm = moveSeen.get(id);
+        if (pm == null) { pm = new float[8]; pm[3] = -1f; moveSeen.put(id, pm); }
+        float gvx = st.vx, gvy = st.vy, gw = st.angVel;
+        float dt = gameClock - pm[3];
+        if (pm[3] >= 0f && dt > 0.004f && dt < 0.5f) {
+            float ex = st.x - pm[0], ey = st.y - pm[1];
+            float px = 0.5f * (pm[4] + gvx) * dt, py = 0.5f * (pm[5] + gvy) * dt;
+            float off = (float) Math.hypot(ex - px, ey - py);
+            float mvx = ex / dt, mvy = ey / dt;
+            boolean leap = Math.hypot(mvx, mvy) > 4000f;
+            boolean apart = !leap && off > 15f + 0.1f * (float) Math.hypot(px, py);
+            pm[7] = apart ? Math.min(pm[7] + 1f, 10f) : leap ? 0f : Math.max(0f, pm[7] - 1f);
+            if (pm[7] >= 3f && apart) {
+                st.vx = mvx; st.vy = mvy;
+                float turned = (st.facing - pm[2]) % 360f;
+                if (turned > 180f) turned -= 360f; else if (turned < -180f) turned += 360f;
+                float mw = turned / dt;
+                if (Math.abs(turned - 0.5f * (pm[6] + gw) * dt) > 5f && Math.abs(mw) < 2000f) st.angVel = mw;
+                scriptMovedSent++;
+                try {
+                    String hull = s.getHullSpec().getHullId();
+                    if (scriptMovedHulls.add(hull)) {
+                        Global.getLogger(WingmanHostPlugin.class).info("Wingman: " + hull + " (" + s.getName() + ") is moved by a script: its speed in the game ("
+                                + Math.round(Math.hypot(gvx, gvy)) + ") is not how it moves (" + Math.round(Math.hypot(mvx, mvy)) + "); joiners get the speed as measured");
+                        if (Timeline.on(this)) Timeline.line().append("E ").append(Timeline.ms(gameClock)).append(" scripted ").append(id).append(' ').append(hull).append('\n');
+                    }
+                } catch (Throwable t) { /* named or not, it is sent as measured */ }
+            }
+        }
+        pm[0] = st.x; pm[1] = st.y; pm[2] = st.facing; pm[3] = gameClock; pm[4] = gvx; pm[5] = gvy; pm[6] = gw;
+    }
+
+    /**
      * What a joiner was last told about one ship or missile. From this the host can work out where the joiner
      * believes it is right now (it keeps moving at the speed it was last given), and only send an update when
      * the real thing has strayed from that, or changed in some other way. This is "dead reckoning".
@@ -147,7 +196,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         if (session == null || session.getPlayers().isEmpty() || !(rate > 0.01f && rate < 20f)) return;
         Msg.W w = new Msg.W();
         try { w.out.writeFloat(rate); } catch (java.io.IOException e) { return; }
-        session.broadcastDroppable(Msg.PACE, w.done());
+        // (reliable: two tiny messages a second. As a droppable one it was skipped whenever the connection was
+        // backed up, the joiners then judged the pace from when updates arrived, and swung 83% to 110% and back.)
+        session.broadcast(Msg.PACE, w.done());
     }
     private int sentStates, possibleStates;
     /** Every fighter wing on the field gets a number, so a joiner can group fighters the way they are grouped here. */
@@ -172,6 +223,66 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
 
     // Ready check: 0 = waiting for the host's own deployment, 1 = holding the battle paused, 2 = battle running.
     private int readyPhase = 2;
+    private long settlingSince;
+
+    // This PC's frames, for the links line: a host that falls under 30 frames a second sends fewer updates and runs
+    // its battle slow, and every joiner's ships move in steps between them (no setting of the network's helps).
+    private float tlLast = -1f;
+    private boolean tlBegun;
+    private long tlFrameAt;
+
+    /** The battle timeline (setting recordTimeline): this PC's frames, and where every ship truly is, 10 a second. */
+    private void recordTimeline() {
+        if (!Timeline.on(this)) {
+            // from when the battle has a joiner (once a battle: not again after it ended)
+            if (tlBegun || cfg == null || !cfg.recordTimeline || session == null || session.getPlayers().isEmpty()) return;
+            tlBegun = true;
+            Timeline.begin("host", cfg, this);
+            if (!Timeline.on(this)) return;
+        }
+        long now = System.currentTimeMillis();
+        long frameMs = tlFrameAt == 0 ? 0 : now - tlFrameAt;
+        tlFrameAt = now;
+        if (frameMs > 100) Timeline.line().append("E ").append(Timeline.ms(gameClock)).append(" slow_frame ").append(frameMs).append('\n');
+        if (tlLast >= 0f && gameClock - tlLast < 0.1f && gameClock >= tlLast) { Timeline.tick(); return; }
+        tlLast = gameClock;
+        long t = Timeline.ms(gameClock);
+        Timeline.line().append("F ").append(t).append(' ').append(now).append(' ').append(frameMs).append('\n');
+        for (ShipAPI s : engine.getShips()) {
+            Integer id = ids.get(s);
+            if (id == null || s.isHulk()) continue;
+            StringBuilder b = Timeline.line();
+            b.append("S ").append(t).append(' ').append(id).append(' ');
+            Timeline.num(b, s.getLocation().x).append(' ');
+            Timeline.num(b, s.getLocation().y).append(' ');
+            Timeline.num(b, s.getFacing()).append(' ');
+            Timeline.num(b, s.getVelocity().x).append(' ');
+            Timeline.num(b, s.getVelocity().y).append('\n');
+        }
+        Timeline.tick();
+    }
+
+    private long fwLast, fwStart, fwWorst;
+    private int fwFrames;
+    private float fwBattle;
+    private void frameWatch(float amount) {
+        long n = System.nanoTime();
+        if (fwStart == 0) fwStart = n;
+        else { long d = n - fwLast; if (d > fwWorst) fwWorst = d; }
+        fwLast = n;
+        fwFrames++;
+        fwBattle += amount;
+    }
+    private String frameReport() {
+        long span = fwLast - fwStart;
+        if (span <= 0 || fwFrames < 2) return "no frames counted";
+        float secs = span / 1e9f;
+        String r = Math.round(fwFrames / secs) + " frames a second, slowest " + (fwWorst / 1000000L) + " ms, battle time at "
+                + Math.round(100f * fwBattle / secs) + "% of real time (paused time included)";
+        fwStart = 0; fwFrames = 0; fwWorst = 0; fwBattle = 0f;
+        return r;
+    }
+    private boolean settleNoted, enterHeld;
     private Lobby lobby = new Lobby();
     private long lastLobbyMillis;
     private boolean enterPressed, forcePressed, waitNoted;
@@ -203,6 +314,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 if (!start()) return;
             }
             gameClock += amount; // battle time: stands still while paused, runs fast or slow with the battle
+            frameWatch(amount);
+            recordTimeline();
             tellPace();
             step();
             keepRunningInCommandMap();
@@ -428,6 +541,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanHostPlugin.class).warn("Wingman: the after-action report could not be made", t);
             }
             session.endBattle();
+            if (Timeline.on(this)) Timeline.end();
             Global.getLogger(WingmanHostPlugin.class).info("Wingman: battle over, joiners told to leave it"
                     + (seededCuts + unseededCuts > 0 ? " (wreck cuts sent with their dice seed: " + seededCuts + " of " + (seededCuts + unseededCuts) + ")" : ""));
             String agent = AgentGate.report();
@@ -518,6 +632,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (objectives != null) p.conn.send(Msg.OBJECTIVES, objectives);
             p.conn.send(Msg.ASSIGN, Msg.twoInts(p.claimSeq, p.shipNetId));
             p.needsSync = false;
+            p.probed = readyPhase == 2; // (a line test before the start only: never once the battle runs)
             fullNext = true;
             environment.resendAsteroids();
         }
@@ -554,9 +669,13 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 Global.getLogger(WingmanHostPlugin.class).info("Wingman traffic (host, " + session.getPlayers().size() + " joined, " + ships
                         + " ships, " + fighters + " fighters, " + missilesById.size() + " missiles, " + rate + " of " + cfg.snapshotRate
                         + " updates/s, " + pc[2] + " ship/missile states left out as guessed right so far, " + aimChanges + " point defense aims sent, "
-                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields): " + traffic + sentWhyReport());
+                        + ShieldGrace.givenBack + " of " + ShieldGrace.judged + " hits on joiners' ships given back to their shields"
+                        + (scriptMovedSent > 0 ? ", " + scriptMovedSent + " ship states sent with the speed as measured (moved by a script: " + scriptMovedHulls + ")" : "")
+                        + "): " + traffic + sentWhyReport());
                 String limits = session.describeLimitsNow();
                 if (limits != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman update limits: " + limits);
+                String links = session.describeLinks();
+                if (links != null) Global.getLogger(WingmanHostPlugin.class).info("Wingman links: " + links + "; this PC: " + frameReport());
                 String agent = AgentGate.report();
                 if (agent != null) Global.getLogger(WingmanHostPlugin.class).info(agent);
             }
@@ -604,6 +723,11 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                     try {
                         // To each player as changes since the last update they hold; in full for one who holds none.
                         taken = session.broadcastUpdate(update);
+                        if (Timeline.on(this)) for (HostSession.Player tp : session.getPlayers()) {
+                            StringBuilder b = Timeline.line();
+                            b.append("U ").append(Timeline.ms(gameClock)).append(' ').append(tp.name.replace(' ', '_')).append(' ').append(update.tick)
+                             .append(' ').append(tp.pacer.limit).append(' ').append(tp.pacer.queuedMs).append('\n');
+                        }
                     } catch (Throwable t) {
                         codecBroken = true;
                         Global.getLogger(WingmanHostPlugin.class).error("Wingman: packing updates as changes failed; "
@@ -771,7 +895,26 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         }
         if (readyPhase == 1) {
             if (!engine.isPaused()) engine.setPaused(true);
-            boolean go = forcePressed || (enterPressed && lobby.allReady());
+            // Before starting, everything the start sent each joiner must have arrived, and each road been tested
+            // (see HostSession.settling), so the battle doesn't begin with a backlog and a guess at the road.
+            // Never held more than 20 s for it; Ctrl+Enter starts at once as ever.
+            boolean settling = session.settling();
+            if (settling && settlingSince == 0) settlingSince = System.currentTimeMillis();
+            if (!settling) settlingSince = 0;
+            boolean settled = !settling || System.currentTimeMillis() - settlingSince > 20000;
+            boolean go = forcePressed || (enterPressed && lobby.allReady() && settled);
+            if (enterPressed && lobby.allReady() && !settled && !settleNoted) {
+                settleNoted = true;
+                Ui.say(engine, "Co-op: the battle starts once what was sent to your friends has arrived (a few seconds). Ctrl+Enter: start now.");
+            }
+            if (!go && enterPressed && lobby.allReady()) enterHeld = true; // (starts by itself once settled)
+            if (enterHeld && lobby.allReady() && settled) go = true;
+            if (go) {
+                enterHeld = false;
+                for (HostSession.Player p : session.getPlayers()) Global.getLogger(WingmanHostPlugin.class).info("Wingman: before the start, " + p.name
+                        + "'s road tested at " + (p.pacer.tested() > 0 ? p.pacer.tested() / 1024 + " KB/s" : "nothing (no UDP side road, or no answer)")
+                        + "; messages waiting for them: " + p.conn.waitingMs() + " ms");
+            }
             if (go) {
                 readyPhase = 2;
                 engine.setPaused(false);
@@ -1659,6 +1802,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             st.vy = s.getVelocity().y;
             st.facing = s.getFacing();
             st.angVel = s.getAngularVelocity();
+            measuredMotion(id, s, st);
             st.hull = s.getMaxHitpoints() <= 0 ? 1f : s.getHitpoints() / s.getMaxHitpoints();
             st.cr = s.getCurrentCR();
             FluxTrackerAPI flux = s.getFluxTracker();
@@ -1671,6 +1815,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (flux.isVenting()) st.flags |= Snapshot.F_VENTING;
             if (s.getSystem() != null && s.getSystem().isActive()) st.flags |= Snapshot.F_SYSTEM;
             if (s.isPhased()) st.flags |= Snapshot.F_PHASED;
+            if (s.isRetreating()) st.flags |= Snapshot.F_RETREATING;
             // Both systems, stage by stage, so a joiner's copy switches its own on and off at the same moments
             // and whatever script the system has runs there on the host's timing.
             try {

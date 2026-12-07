@@ -6,9 +6,10 @@ import java.io.IOException;
 public final class Msg {
     private Msg() {}
 
-    // 69: the campaign radar (RADAR, RADAR_WATCH) and paced UDP updates (send stamps, queue reports) together; each was
-    // 68 on its own branch. 67: angles back to 256ths on the wire.
-    public static final int PROTOCOL_VERSION = 69;
+    // 70: the campaign radar (RADAR 87, RADAR_WATCH 88) on the test branch's 69 (packed UDP-only stream, droppable
+    // messages by the side road, BUILD 86). Each branch had its own 69 (the radar's had RADAR at 86, where BUILD is).
+    // 67: angles back to 256ths on the wire.
+    public static final int PROTOCOL_VERSION = 70;
 
     // client -> host
     public static final byte HELLO = 1;     // int protocol, UTF name, ModList
@@ -134,10 +135,14 @@ public final class Msg {
     public static final byte VISUALS = 84;
     /** host -> joiner, twice a second: how fast the host's battle runs against its wall clock (a float; 1 = real time). */
     public static final byte PACE = 85;
+    /** Host to joiner after WELCOME: the host's Wingman build (its date), for the joiner's log. Older joiners pass it over. */
+    public static final byte BUILD = 86;
+    /** This PC's Wingman build, set when the game loads (for BUILD and the log). */
+    public static volatile String ownBuild = "";
     /** host -> joiner, about once a second while they watch: what the host's campaign radar shows (RadarView). */
-    public static final byte RADAR = 86;
+    public static final byte RADAR = 87;
     /** joiner -> host: byte 1 = I am looking at the Radar page, send me RADAR; 0 = stop. */
-    public static final byte RADAR_WATCH = 87;
+    public static final byte RADAR_WATCH = 88;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

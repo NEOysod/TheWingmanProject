@@ -63,6 +63,42 @@ public final class Conn {
     }
 
     /** True if this connection runs on UDP alone. */
+    /** Bytes sent so far on a UDP-only connection's stream (0 on TCP, which goes its own way). */
+    public long streamBytesOut() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).bytesOut : 0L; }
+
+    /** A received message to the tap, else the game's inbox (the reader thread, or the UDP side road's). */
+    private void hand(byte type, byte[] data) {
+        Tap t = tap;
+        if (t != null) {
+            boolean taken = false;
+            try { taken = t.take(type, data); } catch (Throwable ignored) { /* the game gets it instead */ }
+            if (taken) return;
+        }
+        if (inboxSize.get() >= MAX_INBOX) { // nobody is reading: drop the oldest
+            if (inbox.poll() != null) { inboxSize.decrementAndGet(); dropped.incrementAndGet(); }
+        }
+        inbox.add(new Packet(type, data));
+        inboxSize.incrementAndGet();
+    }
+
+    /** A message that came by the UDP side road (Udp EXTRA): read as if it had come on this connection. */
+    void deliver(byte type, byte[] data) {
+        if (closed) return;
+        NetStats.received(type, data.length);
+        hand(type, data);
+    }
+
+    /** How long the oldest message has waited to get out (ms): in our queue, in a write, or in the UDP stream. */
+    public int waitingMs() {
+        long now = System.currentTimeMillis(), w = 0;
+        Packet head = outbox.peek();
+        if (head != null) w = Math.max(w, now - head.at);
+        long stuck = writeStartedAt;
+        if (stuck != 0) w = Math.max(w, now - stuck);
+        if (datagrams) w = Math.max(w, ((ReliableUdp.Stream) io).waitingMs(now));
+        return (int) Math.min(Integer.MAX_VALUE, w);
+    }
+
     /** On a connection by UDP alone, how its stream is faring (see ReliableUdp.Stream.describe); else null. */
     public String describeStream() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).describe() : null; }
 
@@ -136,18 +172,8 @@ public final class Conn {
                             if (now - windowStart >= 1000) { windowStart = now; windowCount = 0; }
                             if (++windowCount > maxPerSecond) throw new IOException("too many messages");
                         }
-                        if (inboxSize.get() >= MAX_INBOX) { // nobody is reading: drop the oldest
-                            if (inbox.poll() != null) { inboxSize.decrementAndGet(); dropped.incrementAndGet(); }
-                        }
                         NetStats.received(head[4], 5 + data.length);
-                        Tap t = tap;
-                        if (t != null) {
-                            boolean taken = false;
-                            try { taken = t.take(head[4], data); } catch (Throwable ignored) { /* the game gets it instead */ }
-                            if (taken) continue;
-                        }
-                        inbox.add(new Packet(head[4], data));
-                        inboxSize.incrementAndGet();
+                        hand(head[4], data);
                     }
                 } catch (IOException e) {
                     close("connection lost");

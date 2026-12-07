@@ -300,6 +300,15 @@ public class NetTest {
             check("changes are well under a third of the old size", deltaBytes / deltas < oldBytes / 300 / 3);
             check("a player who starts mid-battle, from an update in full, reads everything after it", lateOk);
             check("an update built on one that never arrived is refused, and one in full puts it right", gapNull && healed);
+            {   // a ship retreating on the host says so (both encoders), and other flags are kept as they were
+                Snapshot rs = new Snapshot(); rs.hostTime = 5f;
+                Snapshot.ShipState rr = new Snapshot.ShipState(); rr.netId = 7; rr.x = 100f; rr.y = 9900f; rr.vy = 600f; rr.hull = 1f;
+                rr.flags = Snapshot.F_RETREATING | Snapshot.F_DEFENSE; rs.ships.add(rr);
+                SnapshotCodec.Encoder re = new SnapshotCodec.Encoder(); SnapshotCodec.Decoder rd = new SnapshotCodec.Decoder();
+                Snapshot got1 = rd.decode(re.encode(rs, -1));
+                Snapshot got2 = Snapshot.decode(rs.encode());
+                check("a retreating ship's flag reaches the joiner (compact and plain)", got1.ships.get(0).flags == rr.flags && got2.ships.get(0).flags == rr.flags);
+            }
             {   // things that simply carry on cost almost nothing
                 SnapshotCodec.Encoder pe = new SnapshotCodec.Encoder(); SnapshotCodec.Decoder pd = new SnapshotCodec.Decoder();
                 Snapshot ps = new Snapshot();
@@ -449,6 +458,17 @@ public class NetTest {
                     Thread.sleep(15);
                     Conn.Packet tp; while ((tp = link.getConn().poll()) != null) if (tp.type == Msg.SNAPSHOT_D) byStream++;
                     byte[] u; while ((u = link.pollUpdate()) != null) { if (u[0] == 1) keysByUdp++; if (od.decode(u) != null) link.ack(od.ackEpoch(), od.ackTick()); }
+                }
+                {   // messages that may be lost (shot fates, effects) go by the side road too (protocol 69)
+                    long before = Udp.extrasSent;
+                    host.broadcastDroppable(Msg.VISUALS, new byte[] { 1, 2, 3 });
+                    boolean gotExtra = false;
+                    long until = System.currentTimeMillis() + 2000;
+                    while (!gotExtra && System.currentTimeMillis() < until) {
+                        Conn.Packet q; while ((q = link.getConn().poll()) != null) if (q.type == Msg.VISUALS && q.data.length == 3 && q.data[2] == 3) gotExtra = true;
+                        Thread.sleep(10);
+                    }
+                    check("a message that may be lost goes by the UDP side road and arrives as if on the connection", gotExtra && Udp.extrasSent > before);
                 }
                 check("connected by UDP alone, updates in full go by UDP as well, asked for or not (" + keysByUdp + " by UDP, " + byStream + " by the stream; " + host.describeUpdates() + ")",
                         keysByUdp >= 2 && byStream == 0);

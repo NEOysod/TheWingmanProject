@@ -48,6 +48,7 @@ public class PingStress {
     public static void main(String[] a) throws Exception {
         long oneWay = Long.parseLong(a[0]); double rate = Double.parseDouble(a[1]); int queueKB = Integer.parseInt(a[2]);
         double loss = Double.parseDouble(a[3]) / 100; int ships = Integer.parseInt(a[4]), missiles = Integer.parseInt(a[5]); int secs = Integer.parseInt(a[6]); int keyEvery = a.length > 7 ? Integer.parseInt(a[7]) : 0;
+        final int reliableKB = Integer.getInteger("reliableKB", 1); // reliable messages a second (KB, incompressible), as armor, launches, descriptions
         boolean controlling = a.length > 8 && a[8].equals("fly"); boolean viaTcp = a.length > 9 && a[9].equals("tcp");
         int port = 25311;
         HostSession host = HostSession.getOrStart(port, 4, 30, "Host", NetTest.MODS, HostSession.MOD_CHECK_CONTENT);
@@ -77,6 +78,17 @@ public class PingStress {
         }
         System.out.println("connected: " + link.how + "; " + link.describeUdp());
         for (HostSession.Player p : host.getPlayers()) p.needsSync = false;
+        if (Boolean.getBoolean("ready")) { // the ready check: wait for the road test (and anything waiting) before the battle
+            long rs = System.currentTimeMillis();
+            host.pump();
+            while (host.settling() && System.currentTimeMillis() - rs < 20000) {
+                host.pump(); Conn lc = link.getConn(); if (lc != null) while (lc.poll() != null) {}
+                while (link.pollUpdate() != null) {}
+                for (HostSession.Player p : host.getPlayers()) p.pacer.step(System.currentTimeMillis(), 0f, p.conn.rttMs(), p.conn.streamBytesOut());
+                Thread.sleep(20);
+            }
+            for (HostSession.Player p : host.getPlayers()) System.out.println("ready check took " + (System.currentTimeMillis() - rs) + " ms; road tested at " + p.pacer.tested() / 1024 + " KB/s");
+        }
         Snapshot cs = NetTest.battle(ships, missiles, 3);
         Random noise = new Random(11);
         InputState ctl = new InputState(); long nextCtl = System.currentTimeMillis();
@@ -98,7 +110,12 @@ public class PingStress {
                 nextCtl += 16; ctl.seq++; ctl.flags = (ctl.seq / 30) % 2 == 0 ? InputState.ACCEL : InputState.ACCEL | InputState.FIRE; ctl.facing = (ctl.seq * 3) % 360; ctl.mouseX = ctl.seq; 
                 link.sendControls(ctl.encode(), wd.ackEpoch(), wd.ackTick());
             }
-            if (now >= nextChat) { nextChat += 200; for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, new byte[300]); } // a few KB/s of reliable messages
+            if (now >= nextChat) { // reliable messages: reliableKB a second, in messages of msgBytes (hits, launches: ~100-300 bytes)
+                int every = Integer.getInteger("msgEveryMs", 50); // (the game sends a few each frame: 16 ms)
+                nextChat += every;
+                int total = reliableKB * 1024 * every / 1000, size = Math.max(8, Integer.getInteger("msgBytes", total));
+                for (int sent = 0; sent < total; sent += size) { byte[] junk = new byte[size]; noise.nextBytes(junk); for (HostSession.Player p : host.getPlayers()) p.conn.send(Msg.CHAT, junk); }
+            }
             Conn lc = link.getConn();
             if (lc == null) break;
             Conn.Packet tp;

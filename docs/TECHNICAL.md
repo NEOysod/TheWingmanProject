@@ -181,8 +181,9 @@ mods; see `docs/MOD_API.md`), `INPUT_MODE` (steady controls on or off), and read
 
 ### 4.6 Messages
 
-Protocol version 69 (`Msg.PROTOCOL_VERSION`; 69 since the campaign radar, `RADAR` and `RADAR_WATCH`, and paced UDP
-updates, send stamps and queue reports, came together: each was 68 on its own branch; 67 when angles went back to 256ths of a turn on the wire; 66 since `PACE`; 65 since ships carry the host's ship id and the channels 77-81 below came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
+Protocol version 70 (`Msg.PROTOCOL_VERSION`; 70 since the campaign radar, `RADAR` and `RADAR_WATCH`, came onto the
+test branch's 69 (the UDP-only stream packs small writes, droppable messages go by the UDP side road, `BUILD`): each
+branch had its own 69, the radar's with `RADAR` at 86; 68 since paced UDP updates, send stamps and queue reports; 67 when angles went back to 256ths of a turn on the wire; 66 since `PACE`; 65 since ships carry the host's ship id and the channels 77-81 below came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
 big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per character. Every read checks bounds
 (`IOException("message cut short")`).
 
@@ -255,9 +256,10 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
 | 82 | CLOCKS | host → joiner | each second, per ship: time deployed (peak performance), each bay's replacement rate |
 | 83 | SHOT_FATES | host → joiner (droppable) | ordinary shots' ends: struck (point in the struck ship's frame, shield), taken off, turned (velocity, facing, side); with firing ship, weapon id hash, host clock and age |
 | 84 | VISUALS | host → joiner (droppable) | effects mods drew in AI or damage-listener frames: arc (ends held to ships, thickness, colours, sound), explosion, hit / smooth particle; frame kind and the drawing class's hash |
-| 85 | PACE | host → joiner (droppable), 2×/s | how fast the host's battle ran over the last half second against its wall clock (a float, 1 = real time); the joiner's `keepPace` follows it |
-| 86 | RADAR | host → joiner, 1×/s while they watch | what the host's campaign radar shows (`RadarView`, 6.9): location name and id, hyperspace or not, date, the host's fleet (place, heading, sensor range, name, ships, moving); things within 12,000 of it, nearest first (≤ 160): kind, place from the host's fleet (2 units a step), radius, heading, colour, fleet icon size, flags (hostile, market), ships, name (≤ 48), second line (≤ 60), the game's map icon (≤ 120) |
-| 87 | RADAR_WATCH | joiner → host | a byte: 1 = the joiner is looking at the lobby's Radar page (said again every 5 s), 0 = not; a battle's `SYNC_REQ` also stops it |
+| 85 | PACE | host → joiner, 2×/s (reliable: as a droppable one it was skipped whenever the connection backed up) | how fast the host's battle ran over the last half second against its wall clock (a float, 1 = real time); the joiner's `keepPace` follows it |
+| 86 | BUILD | host → joiner, once after `WELCOME` | the host's Wingman build (text, its date), for the joiner's log (`ClientLink` takes it; older joiners pass it over) |
+| 87 | RADAR | host → joiner, 1×/s while they watch | what the host's campaign radar shows (`RadarView`, 6.9): location name and id, hyperspace or not, date, the host's fleet (place, heading, sensor range, name, ships, moving); things within 12,000 of it, nearest first (≤ 160): kind, place from the host's fleet (2 units a step), radius, heading, colour, fleet icon size, flags (hostile, market), ships, name (≤ 48), second line (≤ 60), the game's map icon (≤ 120) |
+| 88 | RADAR_WATCH | joiner → host | a byte: 1 = the joiner is looking at the lobby's Radar page (said again every 5 s), 0 = not; a battle's `SYNC_REQ` also stops it |
 | 76 | CHAT | both | joiner → host: a line (≤ 200 characters, ≤ 6 per 10 s, control characters dropped). Host → all: P number, name, line; `ChatLog` keeps the last 100 on each PC |
 | 64 | REFIT_DATA | host → joiner | what the refit screen shows (`RefitData`, 6.8): the ship (weapons by slot ≤ 160, bays ≤ 20, hull mods, S-mods, permanent mods ≤ 600 each; OP, vents, capacitors and S-mods with their limits), credits, story points, cargo, storage, submarkets (≤ 8: name, tariff, usable or why not, stock, what each won't sell or buy), known hull mods (≤ 600), base values (≤ 2,000); ≤ 300 items per list |
 

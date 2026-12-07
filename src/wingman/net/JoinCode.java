@@ -53,6 +53,13 @@ public final class JoinCode {
 
     public boolean empty() { return v6 == null && v4 == null; }
 
+    /** What a code holds, for the log (no addresses): e.g. "a joiner's code: IPv6 and IPv4". */
+    public static String kinds(String text) {
+        JoinCode c = decode(text);
+        if (c == null) return "not a code";
+        return (c.joiner ? "a joiner's" : "a host's") + " code: " + (c.v6 != null ? (c.v4 != null ? "IPv6 and IPv4" : "IPv6 only") : c.v4 != null ? "IPv4 only" : "no address");
+    }
+
     public String encode() {
         boolean ownPort = port != USUAL_PORT, ownV4Port = v4 != null && v4port != port;
         int n = 1 + (ownPort ? 2 : 0) + (v6 != null ? 16 : 0) + (v4 != null ? 4 : 0) + (ownV4Port ? 2 : 0) + 2;

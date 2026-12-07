@@ -35,9 +35,63 @@ public final class Smoother {
     /** An offset bigger than this is not faded but dropped (the ship is put straight on the model). */
     public static final float SNAP = 500f;
 
+    /**
+     * Which host moment others' ships are shown at, frame by frame (Dec 6), on top of the plain aim ({@code target}:
+     * the jitter buffer's moment, or the newest updates' time):
+     *
+     * Stall: when updates stop coming (a road holding everything up for a second or two, then delivering it in one
+     * burst), copies were guessed on for up to a second at their last speed, then pulled straight to the burst's
+     * news: everything flew off and snapped back. Now nothing is shown more than AHEAD past the newest update: the
+     * shown moment slows to a stop over EASE more, so copies coast to a halt where the guess is still good.
+     *
+     * Catch-up: when the shown moment is behind where it should be (after a stall, or the link's delay falling),
+     * it runs faster, 1 + behind/CATCH times (at most MAX_RATE), through the updates that arrived; ahead of it (the
+     * link's delay rising), slower, at least MIN_RATE. Until now a change of either kind was made in one step: every
+     * copy jumped. Only beyond RESET is it still one step.
+     *
+     * {@code slope}: how fast the shown moment ran this frame against the battle's own time; copies' speeds are
+     * multiplied by it, so the game moves them as the shown moment does.
+     */
+    public static final class ShowClock {
+        public static final float AHEAD = 0.25f, EASE = 0.15f, CATCH = 0.4f, MAX_RATE = 4f, MIN_RATE = 0.5f, RESET = 3f;
+        public float shown = Float.NaN, slope = 1f;
+        /** For the log: frames held by a stall, frames run fast or slow to catch up, steps made at once. */
+        public int heldFrames, catchFrames, resets;
+        /** The most the shown moment has been behind (s), since asked. */
+        public float worstBehind;
+
+        public float step(float target, float newest, float amount) {
+            if (!(amount > 0f)) { slope = 1f; return Float.isNaN(shown) ? target : shown; } // paused
+            if (Float.isNaN(shown) || Math.abs(target - shown) > RESET) {
+                if (!Float.isNaN(shown)) resets++;
+                shown = target; slope = 1f;
+                return shown;
+            }
+            float behind = target - shown;
+            if (behind > worstBehind) worstBehind = behind;
+            float rate = Math.max(MIN_RATE, Math.min(MAX_RATE, 1f + behind / CATCH));
+            if (Math.abs(rate - 1f) > 0.05f) catchFrames++;
+            float next = shown + amount * rate;
+            if (rate > 1f && next > target) next = target;      // caught up: not past it
+            if (rate < 1f && next < target) next = target;
+            // never further than AHEAD (and a little) past the newest update: a stall slows it to a stop
+            if (newest > -100f) {
+                float over = shown - newest;
+                if (over > AHEAD) {
+                    float k = Math.max(0f, 1f - (over - AHEAD) / EASE);
+                    next = shown + (next - shown) * k;
+                    heldFrames++;
+                }
+            }
+            slope = Math.max(0f, (next - shown) / amount);
+            shown = next;
+            return shown;
+        }
+    }
+
     /** One copy's recent host states and its error offset. */
     public static final class Track {
-        static final int N = 10;
+        static final int N = 64; // (10 until Dec 6: a third of a second; a catch-up after a stall plays the updates through)
         // ring of host states: time, x, y, vx, vy, ax, ay, facing, turn rate, turn acceleration
         private final float[] t = new float[N], x = new float[N], y = new float[N], vx = new float[N], vy = new float[N],
                 ax = new float[N], ay = new float[N], f = new float[N], w = new float[N], wa = new float[N];
@@ -58,6 +112,9 @@ public final class Smoother {
 
         public boolean empty() { return count == 0; }
         public float newestTime() { return count == 0 ? 0f : t[head]; }
+        /** Where the newest update put it (the host's figures, at newestTime). */
+        public float newestX() { return count == 0 ? 0f : x[head]; }
+        public float newestY() { return count == 0 ? 0f : y[head]; }
 
         /** An update's state for this copy. Older than the newest held (reordered): ignored. */
         public void push(float hostTime, float px, float py, float pvx, float pvy, float pax, float pay,
@@ -65,6 +122,20 @@ public final class Smoother {
             if (count > 0 && hostTime <= t[head]) {
                 if (hostTime < t[head]) return;
                 count--; head = (head + N - 1) % N; // the same moment again: the newer figures win
+            }
+            // NaN acceleration: measured here, from the speed change since the state before (half the new measure,
+            // half the old), the way the host's Budget measures it from what it sent (see Guess), so both ends
+            // guess alike.
+            if (Float.isNaN(pax) || Float.isNaN(pay)) {
+                float mx2 = 0f, my2 = 0f;
+                if (count > 0) {
+                    float dt = hostTime - t[head];
+                    if (dt > 0.01f && dt <= 0.5f) {
+                        mx2 = Guess.blend(ax[head], (pvx - vx[head]) / dt, pvx, pvy);
+                        my2 = Guess.blend(ay[head], (pvy - vy[head]) / dt, pvx, pvy);
+                    }
+                }
+                pax = mx2; pay = my2;
             }
             head = (head + 1) % N;
             if (count < N) count++;
@@ -100,15 +171,18 @@ public final class Smoother {
             jumpedNow = !Float.isNaN(jumpAt) && t[n] >= jumpAt;
             if (jumpedNow) jumpAt = Float.NaN;
             float age = Math.max(interpolate ? -maxAge : 0f, Math.min(maxAge, r - t[n]));
-            float aa = noAcc || age < 0f ? 0f : Math.min(age, accReach);
             float ta = noTurnAcc || age < 0f ? 0f : Math.min(age, accReach);
-            mx = x[n] + (vx[n] + 0.5f * ax[n] * aa) * age;
-            my = y[n] + (vy[n] + 0.5f * ay[n] * aa) * age;
-            mvx = vx[n] + ax[n] * aa;
-            mvy = vy[n] + ay[n] * aa;
+            if (noAcc || age <= 0f) {
+                mx = x[n] + vx[n] * age; my = y[n] + vy[n] * age; mvx = vx[n]; mvy = vy[n];
+            } else {
+                Guess.carry(vx[n], vy[n], ax[n], ay[n], age, accReach, g);
+                mx = x[n] + g[0]; my = y[n] + g[1]; mvx = g[2]; mvy = g[3];
+            }
             mf = f[n] + (w[n] + 0.5f * wa[n] * ta) * age;
             mw = w[n] + wa[n] * ta;
         }
+
+        private final float[] g = new float[4];
 
         /** Where to show the copy this frame, after follow(). */
         public float sx, sy, sf;

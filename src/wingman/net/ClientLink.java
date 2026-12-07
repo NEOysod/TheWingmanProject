@@ -50,6 +50,22 @@ public final class ClientLink {
 
     public String getError() { return error; }
 
+    /** The host's Wingman build, as it said (empty: not said, an older host). */
+    public volatile String hostBuild = "";
+
+    /** For the log: the host's build against ours. */
+    public String describeBuilds() {
+        String h = hostBuild, o = Msg.ownBuild;
+        if (h.isEmpty()) return "the host's Wingman build: not said (older than Dec 5 afternoon)";
+        return "the host's Wingman build: " + h + (h.equals(o) ? " (the same as this one)" : h.compareTo(o) < 0 ? " (OLDER than this one, " + o + ")" : " (newer than this one, " + o + ")");
+    }
+
+    /** What the last connecting tried, step by step, for the log (no addresses: what kind, and how it went). */
+    private final StringBuilder trail = new StringBuilder();
+    private synchronized void step(String what) { if (trail.length() < 2000) trail.append(trail.length() == 0 ? "" : "; ").append(what); }
+    /** The steps of the last connecting (and clears them). */
+    public synchronized String takeTrail() { String t = trail.toString(); trail.setLength(0); return t; }
+
     /** Why the host refused or removed us, if it said so on this connection (a full game, a password, a kick); else null. */
     public volatile String refused;
 
@@ -88,6 +104,8 @@ public final class ClientLink {
         sentSets.clear();
         sentTimes.clear();
         state = State.CONNECTING;
+        synchronized (this) { trail.setLength(0); }
+        hostBuild = "";
         refused = null;
         Pings.forget();
         ownCode = null;
@@ -102,11 +120,13 @@ public final class ClientLink {
                     if (JoinCode.looksLikeCode(address) && code == null) throw new IOException("that join code is mistyped or cut off: copy it again");
                     if (code != null && code.joiner) throw new IOException("that is a joiner's code: it goes into the host's lobby, under \"Let a friend in by code\"");
                     if (code != null) {
+                        step("a host's code with " + (code.v6 != null ? "IPv6" : "no IPv6") + " and " + (code.v4 != null ? "IPv4" : "no IPv4")
+                                + (code.port != JoinCode.USUAL_PORT ? ", port " + code.port : "") + "; this PC " + (JoinCode.ownV6() != null ? "has" : "has no") + " IPv6 of its own" + (udpOnly ? "; UDP only is on" : ""));
                         // A router that lets in what it is sent (many do for IPv6): straight in, by TCP as ever.
                         if (code.v6 != null && !udpOnly && JoinCode.ownV6() != null) {
                             String v6 = java.net.InetAddress.getByAddress(code.v6).getHostAddress();
-                            try { opened = Conn.open(v6, code.port); target = v6; }
-                            catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); }
+                            try { opened = Conn.open(v6, code.port); target = v6; step("TCP to its IPv6: connected"); }
+                            catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); step("TCP to its IPv6: " + Redact.scrub(tcpWhy) + " (its router or firewall turned it away, or the host isn't up)"); }
                         }
                         // Otherwise by UDP to every place in the code at once, showing our own code for the host
                         // to paste: once it does, both send to each other and the routers let both in.
@@ -114,11 +134,13 @@ public final class ClientLink {
                             try {
                                 opened = new Conn(ReliableUdp.connect(code.places(), CODE_WAIT_MS, new ReliableUdp.Opening() {
                                     public void ownCode(JoinCode mine) {
+                                        step(mine == null ? "no code of our own (no IPv6, no STUN answer)" : "showed our own code (" + (mine.v6 != null ? "IPv6" : "no IPv6") + ", " + (mine.v4 != null ? "IPv4" : "no IPv4") + ") for the host to paste");
                                         if (mine != null) ownCode = mine.encode();
                                         else ownCodeProblem = "this PC has no IPv6, and no STUN server answered, so it has no code of its own: the host's router must let it in by itself";
                                     }
                                 }));
                             } catch (IOException e) {
+                                step("UDP to its " + code.places().size() + " address(es): " + (Thread.currentThread().isInterrupted() ? "stopped" : Redact.scrub(String.valueOf(e.getMessage()))));
                                 throw new IOException(Thread.currentThread().isInterrupted() ? "stopped"
                                         : "the host's PC could not be reached by its code (" + e.getMessage() + "). If it showed your code, did the host paste it?");
                             }
@@ -138,6 +160,7 @@ public final class ClientLink {
                     final String fTarget = target;
                     final int fPort = code != null ? code.port : port;
                     how = (c.udpOnly() ? "UDP only" : "TCP") + (code != null ? ", by code" : "");
+                    if (code != null && c.udpOnly()) step("UDP: connected");
                     // The host may offer UDP for updates and controls; that is settled here, out of the game's sight.
                     c.tap(new Conn.Tap() {
                         public boolean take(byte type, byte[] data) {
@@ -154,6 +177,7 @@ public final class ClientLink {
                                 catch (IOException e) { /* the game's own reading reports it */ }
                                 return false;
                             }
+                            if (type == Msg.BUILD) { hostBuild = Msg.readUtf(data); return true; }
                             if (type == Msg.PINGS) { Pings.onMessage(data); return true; }   // read wherever the joiner is
                             if (type == Msg.CHAT) { ChatLog.onMessage(data); return true; }
                             if (type == Msg.REJECT) { refused = Msg.readUtf(data); return false; } // (the game reads it too)
@@ -267,16 +291,19 @@ public final class ClientLink {
         Udp.Client u = udp;
         Conn c = conn;
         String how = c != null && c.udpOnly() ? "connected by UDP only; " : "";
-        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream();
-        return describeSideRoad(u);
+        if (!how.isEmpty()) return how + describeSideRoad(u) + "; the connection's own stream: " + c.describeStream() + "; " + describeBuilds();
+        return describeSideRoad(u) + (c == null ? "" : "; " + describeBuilds());
     }
 
     private String describeSideRoad(Udp.Client u) {
         if (u == null) return udpProblem.isEmpty() ? "UDP not offered by the host" : "no UDP: " + udpProblem;
         return (u.up ? (u.sendControlsHere ? "UDP in use" : "UDP open, host is using TCP") : "UDP: no answer from the host yet")
                 + ", " + u.updatesIn + " updates in " + u.piecesIn + " pieces by UDP so far, " + u.incomplete + " never completed"
-                + (u.road.worstQueuedMs > 0 ? "; queued on the way: " + u.road.queuedMs + " ms now, at worst " + takeWorst(u.road) + " ms" : "");
+                + (u.road.worstQueuedMs > 0 ? "; queued on the way: " + u.road.queuedMs + " ms now, at worst " + takeWorst(u.road) + " ms" : "")
+                + takeBig(u.road);
     }
+
+    private static String takeBig(Udp.Road r) { String b = r.bigNote; r.bigNote = null; return b == null ? "" : " (" + b + ")"; }
 
     private static int takeWorst(Udp.Road r) { int w = r.worstQueuedMs; r.worstQueuedMs = 0; return w; }
 

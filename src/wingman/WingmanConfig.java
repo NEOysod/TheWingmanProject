@@ -75,6 +75,8 @@ public final class WingmanConfig {
     /** "content": refuse joiners whose non-utility mods differ; "all": every mod must match; "off": no check. */
     public String modCheck = "content";
     /** Write the detailed diagnostic lines to starsector.log (for bug reports). */
+    /** Write a battle timeline (where every ship truly was / was shown, by the host's battle time) to saves/common. */
+    public boolean recordTimeline = false;
     public boolean debugLog = false; // Release builds: off. (Test builds turn it on here and in wingman_settings.json.)
     /** Joiner: shots from guns with an on-hit script only hit when and where the host says. */
     public boolean hostDecidesScriptedShots = true;
@@ -184,6 +186,7 @@ public final class WingmanConfig {
             c.readyCheck = j.optBoolean("readyCheck", c.readyCheck);
             c.modCheck = j.optString("modCheck", c.modCheck).trim().toLowerCase();
             c.debugLog = j.optBoolean("debugLog", c.debugLog);
+            c.recordTimeline = j.optBoolean("recordTimeline", c.recordTimeline);
             c.hostDecidesScriptedShots = j.optBoolean("hostDecidesScriptedShots", c.hostDecidesScriptedShots);
             // (the older yes/no setting still means what it did: false = each PC judges for itself)
             c.scriptedHits = j.optString("scriptedHits", c.hostDecidesScriptedShots ? c.scriptedHits : "local").trim().toLowerCase();
@@ -279,6 +282,7 @@ public final class WingmanConfig {
         if ("readyCheck".equals(key)) return String.valueOf(readyCheck);
         if ("modCheck".equals(key)) return modCheck;
         if ("debugLog".equals(key)) return String.valueOf(debugLog);
+        if ("recordTimeline".equals(key)) return String.valueOf(recordTimeline);
         if ("scriptedHits".equals(key)) return scriptedHits;
         if ("matchWindowMs".equals(key)) return String.valueOf(matchWindowMs);
         if ("trimUnseen".equals(key)) return String.valueOf(trimUnseen);
@@ -348,6 +352,7 @@ public final class WingmanConfig {
             else if ("readyCheck".equals(key)) readyCheck = yes(value);
             else if ("modCheck".equals(key)) modCheck = value.toLowerCase();
             else if ("debugLog".equals(key)) debugLog = yes(value);
+            else if ("recordTimeline".equals(key)) recordTimeline = yes(value);
             else if ("scriptedHits".equals(key)) scriptedHits = value.toLowerCase();
             else if ("matchWindowMs".equals(key)) matchWindowMs = Integer.parseInt(value);
             else if ("trimUnseen".equals(key)) trimUnseen = yes(value);

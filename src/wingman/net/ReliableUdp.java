@@ -82,6 +82,8 @@ public final class ReliableUdp {
         // sending (under 'this')
         private static final class Seg { final int seq; final byte[] data; long sentAt; int sends; long rto; boolean sacked; Seg(int s, byte[] d) { seq = s; data = d; } }
         private final ArrayDeque<byte[]> unsent = new ArrayDeque<byte[]>();
+        /** When each waiting segment's first bytes were written (merged ones keep the oldest). */
+        private final ArrayDeque<Long> unsentAt = new ArrayDeque<Long>();
         private int unsentBytes;
         private final TreeMap<Integer, Seg> inFlight = new TreeMap<Integer, Seg>();
         private int nextSeq, inFlightBytes;
@@ -119,8 +121,12 @@ public final class ReliableUdp {
             return b;
         }
 
+        /** Bytes this stream has sent (data, resends, acks): the share of the road it takes beside the updates. */
+        public volatile long bytesOut;
+
         private void out(byte[] b) {
             lastSentAt = System.currentTimeMillis();
+            bytesOut += b.length;
             if (testLoss > 0 && Math.random() < testLoss) return;
             wire.send(b, peer);
         }
@@ -180,12 +186,30 @@ public final class ReliableUdp {
                     try { wait(100); } catch (InterruptedException e) { throw new IOException("interrupted"); }
                 }
                 if (closed) throw new IOException("closed: " + closeReason);
-                for (int at = 0; at < len; at += SEGMENT) {
+                // Small writes are packed together while they wait (as TCP does): the window counts packets, and the
+                // game writes a few dozen bytes at a time, 100+ times a second in a battle (hits, launches, shot
+                // fates). One packet each, a window of 20 carried 1-2 KB a round trip, and everything backed up
+                // for tens of seconds (Dec 5, Zyrith: 19 KB waiting 32 s with almost nothing in flight).
+                int at = 0;
+                byte[] last = unsent.peekLast();
+                if (last != null && last.length < SEGMENT) {
+                    int n = Math.min(SEGMENT - last.length, len);
+                    byte[] merged = new byte[last.length + n];
+                    System.arraycopy(last, 0, merged, 0, last.length);
+                    System.arraycopy(b, off, merged, last.length, n);
+                    unsent.pollLast();
+                    unsent.addLast(merged);
+                    unsentBytes += n;
+                    at = n;
+                }
+                for (; at < len; at += SEGMENT) {
                     int n = Math.min(SEGMENT, len - at);
                     byte[] seg = new byte[n];
                     System.arraycopy(b, off + at, seg, 0, n);
-                    if (unsent.isEmpty()) unsentSince = System.currentTimeMillis();
+                    long t = System.currentTimeMillis();
+                    if (unsent.isEmpty()) unsentSince = t;
                     unsent.add(seg);
+                    unsentAt.add(t);
                     unsentBytes += n;
                 }
                 pump(System.currentTimeMillis());
@@ -257,7 +281,9 @@ public final class ReliableUdp {
                     inFlightBytes -= s.data.length;
                     it.remove();
                     any = true;
-                    cwnd += cwnd < ssthresh ? 1.0 : 1.0 / cwnd;
+                    // grows only while it is being used (half full or more): with losses no longer cutting it, a
+                    // connection that sends little would otherwise grow a window it has never tried
+                    if (inFlight.size() + 1 >= cwnd * 0.5) cwnd += cwnd < ssthresh ? 1.0 : 1.0 / cwnd;
                     if (cwnd > CWND_MAX) cwnd = CWND_MAX;
                 }
             }
@@ -276,7 +302,7 @@ public final class ReliableUdp {
         }
 
         /** The lowest round trip of late (ms; slowly forgotten, so a changed route is learned): the road empty. */
-        private double minRtt = -1;
+        private double minRtt = -1, bucketMin = -1, prevBucketMin = -1;
         private long minRttAt, queueCutAt;
         public volatile long queueCuts;
 
@@ -285,7 +311,12 @@ public final class ReliableUdp {
             long now = System.currentTimeMillis();
             if (srtt < 0) { srtt = r; rttvar = r / 2.0; }
             else { rttvar = 0.75 * rttvar + 0.25 * Math.abs(srtt - r); srtt = 0.875 * srtt + 0.125 * r; }
-            if (minRtt < 0 || r <= minRtt || now - minRttAt > 10000) { minRtt = r; minRttAt = now; }
+            // The road's own round trip: the least over the last 30-60 s (two buckets), so a queue that stands for
+            // a while is still seen as a queue. (Until Dec 5 the least was simply replaced every 10 s, and a queue
+            // standing that long became "the road's own": no more shrinking for it, losses taken for bad luck.)
+            if (minRttAt == 0 || now - minRttAt > 30000) { prevBucketMin = bucketMin; bucketMin = r; minRttAt = now; }
+            else if (r < bucketMin) bucketMin = r;
+            minRtt = prevBucketMin < 0 ? bucketMin : Math.min(bucketMin, prevBucketMin);
             // Filling a queue on the way (a router's, a VPN's), not the road: the round trip climbs while nothing is
             // lost yet, and waiting for a loss to back off (as TCP does) means seconds of backlog first. So the window
             // shrinks a little each round trip while the round trip stands well over the road's own, and grows again
@@ -300,10 +331,21 @@ public final class ReliableUdp {
             }
         }
 
-        private long rto() { return srtt < 0 ? 1000 : Math.max(RTO_MIN, Math.min(RTO_MAX, (long) (srtt + 4 * rttvar))); }
+        // The round trip plus at least 200 ms (as Linux's TCP: srtt + max(4 x variation, 200 ms)). Until Dec 5 the
+        // 200 ms was a floor for the whole, under a 300 ms round trip already: on a steady link the variation is
+        // small, and any wobble (a burst of updates ahead in a router) set off timeouts for packets that were only
+        // late, sent again by the hundred (Zyrith's log: 31,000 sent again) on a road already busy.
+        private long rto() { return srtt < 0 ? 1000 : Math.min(RTO_MAX + (long) srtt, (long) (srtt + Math.max(4 * rttvar, RTO_MIN))); }
 
         private void cut(long now) {
             if (now - lastCutAt < Math.max(100, (long) (srtt < 0 ? 200 : srtt))) return;
+            // A loss with no queue on the way (the round trip at the road's own) is bad luck on a long road, not a
+            // full one: sent again, the window kept. Cutting for each (to 70%, floored at 12 segments) held a
+            // connection to ~50 KB/s at a 300 ms round trip with 2% loss, and a battle's hits, launches and
+            // descriptions backed up behind it for seconds (Dec 5: the round trip to 10 s, missiles that wouldn't
+            // fire). A full road shows as a queue first (see the delay cut in acked), and the updates by UDP,
+            // the bulk, are paced by the joiner's reports of that queue.
+            if (minRtt > 0 && srtt > 0 && srtt < minRtt + Math.max(40, minRtt * 0.25)) { lossesKept++; return; }
             lastCutAt = now;
             lossCuts++;
             // To 70% (as CUBIC, Windows' own TCP), not half: on a long link a lost datagram is more often bad luck
@@ -316,7 +358,7 @@ public final class ReliableUdp {
         private void resend(Seg s, long now, boolean backOff) {
             s.sends++;
             s.sentAt = now;
-            s.rto = backOff ? Math.min(RTO_MAX, Math.max(rto(), s.rto * 2)) : rto();
+            s.rto = backOff ? Math.min(Math.max(RTO_MAX, rto()), Math.max(rto(), s.rto * 2)) : rto();
             retransmits++;
             byte[] d = head(DATA, s.seq, s.data.length);
             System.arraycopy(s.data, 0, d, HEAD, s.data.length);
@@ -336,7 +378,11 @@ public final class ReliableUdp {
             while (!unsent.isEmpty() && inFlight.size() < (int) cwnd) {
                 byte[] data = unsent.poll();
                 unsentBytes -= data.length;
-                if (unsent.isEmpty()) unsentSince = 0;
+                unsentAt.poll();
+                // (the oldest still waiting; until Dec 5 when the queue last went from empty, so a queue that never
+                // emptied read as "waiting 32 s" and every droppable message was skipped as backed up)
+                Long next = unsentAt.peek();
+                unsentSince = next == null ? 0 : next;
                 Seg s = new Seg(nextSeq++, data);
                 s.sends = 1;
                 s.sentAt = now;
@@ -357,13 +403,13 @@ public final class ReliableUdp {
         /** Round trip as measured (ms), or -1. */
         int rttMs() { return srtt < 0 ? -1 : (int) srtt; }
 
-        public volatile long timeouts, lossCuts;
+        public volatile long timeouts, lossCuts, lossesKept;
 
         /** For the traffic lines: how this connection is faring. */
         synchronized String describe() {
-            return String.format("round trip %d ms (least %d), window %d, %d KB in flight, %d KB waiting%s, %d sent again (%d timed out), %d cuts for loss, %d for delay",
+            return String.format("round trip %d ms (least %d), window %d, %d KB in flight, %d KB waiting%s, %d sent again (%d timed out), %d cuts for loss (%d losses with no queue: window kept), %d for delay",
                     (int) srtt, (int) minRtt, (int) cwnd, inFlightBytes / 1024, unsentBytes / 1024,
-                    unsentSince == 0 ? "" : " (" + (System.currentTimeMillis() - unsentSince) + " ms)", retransmits, timeouts, lossCuts, queueCuts);
+                    unsentSince == 0 ? "" : " (" + (System.currentTimeMillis() - unsentSince) + " ms)", retransmits, timeouts, lossCuts, lossesKept, queueCuts);
         }
     }
 

@@ -42,6 +42,8 @@ public final class Shared {
      * a ship system's, a weapon's, an on-hit script) is caught instead of stopping the game. See Hooks.frameFailed.
      */
     public static volatile boolean guardScripts;
+    /** Battle scripts switched off after failing in a joiner's battle (Hooks.pluginFailed); cleared with the battle. */
+    public static final Map<Object, Object> offPlugins = Collections.synchronizedMap(new WeakHashMap<Object, Object>());
     /** Scripts caught failing that way: where (class.method) -> { int[] { times }, the first failure }. */
     public static final Map<String, Object[]> failed = Collections.synchronizedMap(new java.util.LinkedHashMap<String, Object[]>());
     public static volatile long failedCount;

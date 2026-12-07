@@ -154,6 +154,8 @@ final class Settings {
 
         ITEMS.add(new Item(5, "debugLog", "Detailed log for bug reports", BOTH, true, YES_NO,
                 "On: co-op diagnostics are written to starsector.log. Turn it on (on both PCs) before reproducing a problem."));
+        ITEMS.add(new Item(5, "recordTimeline", "Record battle timeline", BOTH, true, YES_NO,
+                "On: every battle writes where each ship truly was (host) or was shown (joiner), ten times a second by the host's battle time, with every update's arrival, to saves/common/wingman_tl_*. For finding what goes wrong; a few MB per battle. In battle, F9 on a joiner shows it live."));
         ITEMS.add(new Item(5, "hostTethering", "Host tethering", HOST, true, YES_NO,
                 "On: if a mod's script moves you into an enemy ship, you are put straight back in your own, and the log names the script. Dev mode's own takeovers are left alone."));
     }

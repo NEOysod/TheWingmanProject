@@ -14,6 +14,14 @@ import java.util.List;
  */
 public final class Snapshot {
     public static final int F_DEFENSE = 1, F_OVERLOADED = 2, F_VENTING = 4, F_SYSTEM = 8, F_PHASED = 16;
+    /**
+     * Retreating on the host (Dec 6). A joiner's game keeps a ship that isn't retreating inside the map; an enemy
+     * leaving by the top edge was held back there and put forward by every update, to and fro by up to 1,100
+     * units. Earlier builds read only the bits under 32, so they simply don't see this one.
+     */
+    public static final int F_RETREATING = 64;
+    /** The flag bits that are carried (F_SHOTS, 32, is the plain encoder's own). */
+    static final int FLAG_MASK = 0x1F | F_RETREATING;
     /** On the wire only: a list of shot counts follows the firing bits. */
     private static final int F_SHOTS = 32;
 
@@ -34,6 +42,12 @@ public final class Snapshot {
          * not always (the bandwidth limit left it out): never a measure of how the ship really moved.
          */
         public boolean carried;
+        /**
+         * Joiner only, with carried: the host time of the real state this guess is built on (the last update that
+         * sent the ship for real, among those this one is built on). A joiner holding a newer real state than that
+         * has better than this guess (Dec 6: at a round trip of 300 ms, each update is built on one 300 ms old).
+         */
+        public float basis = -1f;
         public float hull = 1f; // 0..1
         public float cr = 1f;   // combat readiness 0..1, sent in half-percent steps
         public float flux, hardFlux;
@@ -97,8 +111,9 @@ public final class Snapshot {
         public float angVel;
         /** How fast its speed and turn rate were changing (see ShipState.ax). */
         public float ax, ay, angAcc;
-        /** Joiner only: the unpacker's guess, not news (see ShipState.carried). */
+        /** Joiner only: the unpacker's guess, not news (see ShipState.carried); built on the real state of this host time. */
         public boolean carried;
+        public float basis = -1f;
         public int flags;
         /** How long the missile has been flying on the host, in seconds. Its fuel runs by this clock, not the joiner's. */
         public float flightTime;
@@ -234,7 +249,7 @@ public final class Snapshot {
                 boolean counted = s.shots != null && s.shots.length >= 2;
                 w.out.writeVarInt(s.netId);
                 w.out.writeByte(parts);
-                w.out.writeByte((s.flags & 0x1F) | (counted ? F_SHOTS : 0));
+                w.out.writeByte((s.flags & FLAG_MASK) | (counted ? F_SHOTS : 0));
                 w.out.writeFloat(s.x);
                 w.out.writeFloat(s.y);
                 w.out.writeShort(packFacing(s.facing));
@@ -305,7 +320,7 @@ public final class Snapshot {
             s.netId = in.readVarInt();
             int parts = in.readByte();
             int rawFlags = in.readByte();
-            s.flags = rawFlags & 0x1F;
+            s.flags = rawFlags & FLAG_MASK;
             s.x = in.readFloat();
             s.y = in.readFloat();
             s.facing = unpackFacing(in.readShort());

@@ -115,6 +115,10 @@ public final class HostSession {
         public int udpFallbacks, keysSent, updatesByUdp, updatesByTcp;
         /** Sizes this player's updates by UDP to what the road to them carries. */
         public final Pacer pacer = new Pacer();
+        /** This battle's line test sent (see settling). */
+        public boolean probed;
+        /** Bytes of messages that may be lost sent to this player by UDP (Udp.extra): beside the updates on the road. */
+        volatile long extraBytesOut;
         /** Connected by UDP alone: updates in full sent by UDP (when, which), how many frames waited on one, stalls ridden out. */
         long udpKeyAt;
         int udpKeyTick = -1, udpKeysHeld, udpStalls;
@@ -639,6 +643,7 @@ public final class HostSession {
                 w.out.writeInt(snapshotRate);
                 w.out.writeUTF(hostName);
                 h.send(Msg.WELCOME, w.done());
+                h.send(Msg.BUILD, Msg.utf(Msg.ownBuild));
                 h.measureLatency();
                 if (steadyControls) h.send(Msg.INPUT_MODE, new byte[] { 1 });
                 h.offerCompression();
@@ -810,9 +815,12 @@ public final class HostSession {
     public boolean broadcastDroppable(byte type, byte[] data) {
         boolean all = true;
         boolean looks = type == Msg.VISUALS || type == Msg.ASTEROIDS; // only for the eye: left out while a link fills up
+        boolean byUdp = type != Msg.SNAPSHOT && type != Msg.SNAPSHOT_D && udpHost != null;
         for (Player p : players) {
             if (p.needsSync) continue;
-
+            // by the UDP side road where it is open (protocol 69): these may be lost, and on the connection a
+            // battle's hundred-plus a second held up what must arrive
+            if (byUdp && p.udp && p.udpReady && udpHost.extra(p, type, data)) continue;
             if (!p.conn.sendDroppable(type, data)) all = false;
         }
         return all;
@@ -877,7 +885,7 @@ public final class HostSession {
             }
             if (p.udp) {
                 // sized to what the road to them carries, by the joiner's reports (see Pacer); none while nothing queues
-                p.pacer.step(now, p.budget.need(), p.conn.rttMs());
+                p.pacer.step(now, p.budget.need(), p.conn.rttMs(), p.conn.streamBytesOut() + p.extraBytesOut); // (the stream and the effects by UDP: the rest of the road)
                 p.budget.autoLimit = p.pacer.limit;
             } else if (p.pacer.limit > 0) {
                 p.pacer.limit = 0;
@@ -1031,6 +1039,49 @@ public final class HostSession {
     }
 
     /** True if this player is packed for alone: sharing is off, or their updates may be cut down (see Budget). */
+    /**
+     * Each joiner's link as this host sees it, for the log every two minutes: its round trip (the ping the joiner
+     * sees, from this end), on a UDP-only connection the stream's state (how much waits to go: hits, launches and
+     * the like queue there), and the pacing of its updates. Null with nobody joined.
+     */
+    public String describeLinks() {
+        StringBuilder sb = new StringBuilder();
+        for (Player p : players) {
+            sb.append(sb.length() == 0 ? "" : "; ").append(p.name).append(": round trip ").append(p.conn.rttMs()).append(" ms");
+            int w = p.conn.waitingMs();
+            if (w > 0) sb.append(", oldest message waiting to go ").append(w).append(" ms");
+            String st = p.conn.describeStream();
+            if (st != null) sb.append(", by UDP alone: ").append(st);
+            String paced = p.pacer.describe();
+            if (paced != null) sb.append(", updates ").append(paced);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /**
+     * Line tests (see Udp.PROBE), during the ready check: each joiner whose connection has caught up (nothing
+     * waiting to go) and whose UDP side road is open gets one burst of filler, once a battle. Returns true while
+     * any is still to be sent or measured, or any joiner's connection still has data waiting (what the battle
+     * start sent them: ships, fleets, descriptions), so the host can hold the start until it has all arrived.
+     */
+    public boolean settling() {
+        boolean busy = false;
+        long now = System.currentTimeMillis();
+        for (Player p : players) {
+            if (p.needsSync) { busy = true; continue; }
+            if (p.conn.waitingMs() > 300) { busy = true; continue; }
+            if (!p.probed && Conn.udp && udpHost != null && !(p.udpReady && p.udpAddress != null)) { busy = true; continue; } // (its UDP side road not open yet)
+            if (!p.probed && p.udpReady && p.udpAddress != null && udpHost != null && Conn.udp) {
+                p.probed = true;
+                if (udpHost.probe(p, PROBE_BYTES)) { p.pacer.probed(now); busy = true; }
+            } else if (p.pacer.testing()) busy = true;
+        }
+        return busy;
+    }
+
+    /** A line test's size: at 300 KB/s and over, two thirds of a second or less; on a slow road a few seconds. */
+    static final int PROBE_BYTES = 200 * 1024;
+
     /** How long to wait for an update in full sent by UDP to be acknowledged before sending another (ms). */
     static long keyWait(int rttMs) { return rttMs < 0 ? 1000 : Math.max(400, Math.min(2000, rttMs + 250)); }
 
