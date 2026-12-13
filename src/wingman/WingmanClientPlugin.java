@@ -2484,6 +2484,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             Global.getLogger(WingmanClientPlugin.class).warn("Wingman: the settings page failed", t);
         }
         watchTargetKey(events);
+        watchCameraKeys(events);
         boolean popup = alertTitle != null;
         if (popup) { // a popup's buttons take clicks (and no click on it fires the guns underneath)
             for (InputEventAPI e : events) {
@@ -4949,12 +4950,83 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /** The placeholder is the ship in our hands (drawn, if unseen) rather than parked (not drawn). */
     private boolean placeholderShown = true;
 
+    // ---- the teammate camera: with no ship of our own, whom the camera rides along with ----------------------------
+
+    /** Watching: whose ship the camera follows (a ship id; -1: the host's), or a free camera moved with W A S D. */
+    private int watchId = -1;
+    private boolean freeCam, watchHinted;
+    private static final int KEY_LBRACKET = 26, KEY_RBRACKET = 27, KEY_W = 17, KEY_A = 30, KEY_S = 31, KEY_D = 32;
+    /** How fast the free camera moves, map units a second at normal zoom. */
+    private static final float FREE_CAM_SPEED = 1500f;
+
+    /** Who can be watched, in order: the host, then the other players flying a ship (ship ids); names alongside. */
+    private List<int[]> watchable(List<String> names) {
+        List<int[]> out = new ArrayList<int[]>();
+        Puppet host = puppets.get(hostFlagship);
+        if (host != null) { out.add(new int[] { hostFlagship, 1 }); names.add(lobby != null && lobby.hostName != null && !lobby.hostName.isEmpty() ? lobby.hostName : "the host"); }
+        if (lobby != null) {
+            for (Lobby.Entry e : lobby.players) {
+                if (e.shipNetId < 0 || e.shipNetId == ownId || e.shipNetId == hostFlagship || !puppets.containsKey(e.shipNetId)) continue;
+                out.add(new int[] { e.shipNetId, e.slot });
+                names.add(e.name);
+            }
+        }
+        return out;
+    }
+
+    /** [ and ] while watching: the previous or next player, with a free camera between the last and the first. */
+    private void watchCameraKeys(List<InputEventAPI> events) {
+        if (placeholder == null || engine.getPlayerShip() != placeholder || joinScreen) return;
+        for (InputEventAPI e : events) {
+            if (e.isConsumed() || !e.isKeyDownEvent() || e.isRepeat() || e.isCtrlDown() || e.isAltDown()) continue;
+            int key = e.getEventValue();
+            if (key != KEY_LBRACKET && key != KEY_RBRACKET) continue;
+            e.consume();
+            List<String> names = new ArrayList<String>();
+            List<int[]> who = watchable(names);
+            // positions in the cycle: 0..n-1 the players, n the free camera
+            int n = who.size(), at = n;
+            if (!freeCam) {
+                at = 0;
+                for (int i = 0; i < n; i++) if (who.get(i)[0] == (watchId < 0 ? hostFlagship : watchId)) at = i;
+            }
+            at = (at + (key == KEY_RBRACKET ? 1 : n)) % (n + 1);
+            freeCam = at == n;
+            if (freeCam) {
+                Ui.say(engine, "Co-op: free camera. W A S D move it; [ and ] go back to the players.");
+            } else {
+                watchId = who.get(at)[0];
+                Ui.say(engine, "Co-op: watching " + names.get(at) + ".");
+            }
+        }
+    }
+
     private void keepPlaceholderOutOfTheWay() {
         if (placeholder == null) return;
-        Puppet follow = puppets.get(hostFlagship);
-        Vector2f loc = placeholder.getLocation();
         boolean inUse = engine.getPlayerShip() == placeholder;
-        if (inUse && follow != null) { // watching: ride along with the host so the camera shows the fight and ships are in reach
+        if (inUse && !watchHinted && !joinScreen && !puppets.isEmpty() && clock > 3f && !(lobby != null && lobby.readyCheck)) {
+            watchHinted = true;
+            Ui.say(engine, "Co-op: no ship of your own: the camera follows the host. [ and ] switch to other players, or a free camera.");
+        }
+        Puppet follow = watchId >= 0 ? puppets.get(watchId) : null;
+        if (follow == null || follow.ship.isHulk() || !engine.isEntityInPlay(follow.ship)) { follow = puppets.get(hostFlagship); if (watchId >= 0 && !freeCam) watchId = -1; }
+        Vector2f loc = placeholder.getLocation();
+        if (inUse && freeCam) { // a camera of its own, moved with W A S D (faster zoomed out)
+            float amount = 0f, zoom = 1f;
+            try { amount = engine.getElapsedInLastFrame(); zoom = Math.max(0.5f, engine.getViewport().getViewMult()); } catch (Throwable t) { /* stays */ }
+            if (engine.isPaused()) amount = 0f;
+            float dx = 0f, dy = 0f;
+            if (org.lwjgl.input.Keyboard.isKeyDown(KEY_W)) dy += 1f;
+            if (org.lwjgl.input.Keyboard.isKeyDown(KEY_S)) dy -= 1f;
+            if (org.lwjgl.input.Keyboard.isKeyDown(KEY_A)) dx -= 1f;
+            if (org.lwjgl.input.Keyboard.isKeyDown(KEY_D)) dx += 1f;
+            float step = FREE_CAM_SPEED * zoom * amount;
+            float mw = 0f, mh = 0f;
+            try { mw = engine.getMapWidth(); mh = engine.getMapHeight(); } catch (Throwable t) { /* no bounds known */ }
+            float nx = loc.x + dx * step, ny = loc.y + dy * step;
+            if (mw > 0f && mh > 0f) { nx = Math.max(-mw / 2f, Math.min(mw / 2f, nx)); ny = Math.max(-mh / 2f, Math.min(mh / 2f, ny)); }
+            loc.set(nx, ny);
+        } else if (inUse && follow != null) { // watching: ride along with them so the camera shows the fight and ships are in reach
             loc.set(follow.ship.getLocation().x, follow.ship.getLocation().y);
         } else if (!inUse) {
             // Flying a ship of our own: parked in a far corner. Unseen as it is, the game still draws its flux, hull and

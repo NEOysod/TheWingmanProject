@@ -11,6 +11,10 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   new message that older builds ignore (they keep the shuttle). A shuttle the game hands out when your ship is
   destroyed has no destination and flies as normal. If a game update renames what is read, shuttles fly as normal
   and the log says so once.
+- **Teammate camera.** A joiner with no ship of their own (before taking one, between ships, after losing one)
+  watched the host's ship only. Now **[** and **]** switch the camera to the next or previous player flying a ship
+  (the host first), and past the last one to a **free camera** moved with **W A S D** (faster zoomed out, kept on
+  the map). The first time you have no ship a line says so. Joiner only, nothing sent: any host can play with it.
 - **Bandwidth breakdown: where the position updates' bytes go.** The traffic line in the log (host and joiner)
   now ends with "Position updates by part": positions and speeds, firing and turrets, missiles, flux, hull and CR,
   shields, systems and cloaks, facing and turning, ids and masks, the header and pilots, each with KB/s and its
