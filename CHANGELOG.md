@@ -4,6 +4,20 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Instant ship transfer** (host setting, Hosting and joining page, off by default). On: Transfer Command takes
+  every player, host and joiners, straight into the chosen ship, without flying there in the command shuttle. The
+  game still launches its shuttle (the CR cost and which ships may be chosen stay the game's); the frame after, the
+  player is put in the shuttle's destination and the shuttle is taken off the field. The host tells joiners with a
+  new message that older builds ignore (they keep the shuttle). A shuttle the game hands out when your ship is
+  destroyed has no destination and flies as normal. If a game update renames what is read, shuttles fly as normal
+  and the log says so once.
+- **Friend refit: tag search.** Every weapon, fighter wing and hull mod has tags: damage type (kinetic, he, energy,
+  frag), mount and size, beam or projectile, pd, ammo, its AI hints (strike, anti ftr...), its own tags from the
+  game's data (weights like "kinetic3" left out), design type and mod; wings their role and craft weapons' damage;
+  hull mods their tags and UI tags (defenses, engines...). The search finds items by any of them ("pd", "midline",
+  a mod's name), and a word starting with # must be a tag exactly ("#pd": point defense only). Under FILTERS & SORT,
+  a TAGS row shows the tags of what is listed, most common first with how many have each (at most two lines); a
+  click adds that #tag to the search, again takes it out. Each item's pop-up lists its tags.
 - **Friend refit: filters and sort, as the Refit Filters mod has them** (by Stillwel, from his branch). With a weapon slot or a fighter bay picked,
   a FILTERS & SORT block sits over the cards (click its head to fold it; it starts folded on a short screen):
   KIN / HE / EN / FRAG, PROJ / BEAM, PD / NON-PD, AMMO / NO AMMO (wings: their craft weapons' damage types, and

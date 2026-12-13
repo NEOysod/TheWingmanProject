@@ -288,6 +288,140 @@ final class RefitFilter {
         }
     }
 
+    // ---- tags (tag search: typed words and the TAGS chips) ------------------------------------------------------
+
+    private static final Map<String, java.util.List<String>> TAGS = new java.util.HashMap<String, java.util.List<String>>();
+
+    /**
+     * An item's tags, lower case, spaces as '_', each once: for a weapon its damage type (kinetic, he, energy, frag),
+     * mount type and size, beam or projectile, pd, ammo, its AI hints (strike, anti_ftr...), its own tags from
+     * weapon_data.csv (weights such as "kinetic3" left out), its design type and its mod; for a wing its role, its
+     * craft weapons' damage types, its own tags, design type and mod; for a hull mod its tags and UI tags (defenses,
+     * engines...), design type and mod. Kept once worked out (the game's specs don't change during a session).
+     * Key: "w:" weapon, "f:" wing, or a hull mod's id with hullMod set.
+     */
+    static java.util.List<String> tagsOf(String key, boolean hullMod) {
+        if (key == null) return java.util.Collections.emptyList();
+        String k = (hullMod ? "m|" : "") + key;
+        java.util.List<String> t = TAGS.get(k);
+        if (t != null) return t;
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<String>();
+        try {
+            if (hullMod) {
+                com.fs.starfarer.api.loading.HullModSpecAPI m = Global.getSettings().getHullModSpec(key);
+                for (String x : m.getTags()) add(set, x);
+                try { for (String x : m.getUITags()) add(set, x); } catch (Throwable e) { /* none */ }
+                add(set, m.getManufacturer());
+                mod(set, m);
+            } else if (key.startsWith("f:")) {
+                FighterWingSpecAPI f = Global.getSettings().getFighterWingSpec(key.substring(2));
+                try { if (f.getRole() != null) add(set, f.getRole() == WingRole.ASSAULT ? "fighter" : f.getRole().name()); } catch (Throwable e) { /* no role */ }
+                try {
+                    com.fs.starfarer.api.combat.ShipVariantAPI v = f.getVariant();
+                    for (String slot : v.getFittedWeaponSlots()) {
+                        WeaponSpecAPI w = v.getWeaponSpec(slot);
+                        if (w != null) add(set, damage(w.getDamageType()));
+                    }
+                } catch (Throwable e) { /* no weapons known */ }
+                for (String x : f.getTags()) if (!weight(x)) add(set, x);
+                try { add(set, f.getVariant().getHullSpec().getManufacturer()); } catch (Throwable e) { /* none */ }
+                mod(set, f);
+            } else if (key.startsWith("w:")) {
+                WeaponSpecAPI w = Global.getSettings().getWeaponSpec(key.substring(2));
+                add(set, damage(w.getDamageType()));
+                try { add(set, w.getMountType().name()); } catch (Throwable e) { /* none */ }
+                try { add(set, w.getSize().name()); } catch (Throwable e) { /* none */ }
+                add(set, w.isBeam() ? "beam" : "projectile");
+                if (isPd(w)) add(set, "pd");
+                if (w.usesAmmo()) add(set, "ammo");
+                try { for (WeaponAPI.AIHints h : w.getAIHints()) add(set, h.name()); } catch (Throwable e) { /* none */ }
+                for (String x : w.getTags()) if (!weight(x)) add(set, x);
+                add(set, w.getManufacturer());
+                mod(set, w);
+            }
+        } catch (Throwable e) { /* not known here: no tags */ }
+        t = java.util.Collections.unmodifiableList(new java.util.ArrayList<String>(set));
+        if (TAGS.size() > 5000) TAGS.clear();
+        TAGS.put(k, t);
+        return t;
+    }
+
+    /** Whether an item has this tag (as typed after '#', any case). */
+    static boolean hasTag(String key, boolean hullMod, String tag) {
+        return tagsOf(key, hullMod).contains(norm(tag));
+    }
+
+    static String norm(String s) {
+        return s == null ? "" : s.trim().toLowerCase().replace(' ', '_');
+    }
+
+    private static void add(java.util.Set<String> set, String s) {
+        String n = norm(s);
+        if (!n.isEmpty() && n.length() <= 40) set.add(n);
+    }
+
+    private static void mod(java.util.Set<String> set, com.fs.starfarer.api.loading.WithSourceMod spec) {
+        try {
+            com.fs.starfarer.api.ModSpecAPI m = spec.getSourceMod();
+            if (m != null) add(set, m.getName());
+        } catch (Throwable e) { /* the game's own */ }
+    }
+
+    /** A faction's weighting tag in weapon_data.csv ("kinetic3", "strike10", "missile2"): not something to search by. */
+    private static boolean weight(String tag) {
+        return tag != null && !tag.isEmpty() && Character.isDigit(tag.charAt(tag.length() - 1));
+    }
+
+    static String damage(DamageType d) {
+        if (d == null) return "";
+        switch (d) {
+            case KINETIC: return "kinetic";
+            case HIGH_EXPLOSIVE: return "he";
+            case ENERGY: return "energy";
+            case FRAGMENTATION: return "frag";
+            default: return "";
+        }
+    }
+
+    /**
+     * The tags to offer as chips for a list: by how many items have each, most first, leaving out those every item
+     * has (they would narrow nothing) unless already chosen; the chosen ones first.
+     */
+    static java.util.List<String> chipTags(java.util.List<String> keys, java.util.Set<String> chosen, int max) {
+        final Map<String, Integer> count = new java.util.HashMap<String, Integer>();
+        int n = 0;
+        for (String key : keys) {
+            if (key == null) continue;
+            n++;
+            for (String tag : tagsOf(key, false)) {
+                Integer c = count.get(tag);
+                count.put(tag, c == null ? 1 : c + 1);
+            }
+        }
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        for (String c : chosen) out.add(c);
+        java.util.List<String> rest = new java.util.ArrayList<String>();
+        for (Map.Entry<String, Integer> e : count.entrySet()) {
+            if (chosen.contains(e.getKey())) continue;
+            if (e.getValue() < n || n == 1) rest.add(e.getKey());
+        }
+        java.util.Collections.sort(rest, new java.util.Comparator<String>() {
+            public int compare(String a, String b) {
+                int c = count.get(b) - count.get(a);
+                return c != 0 ? c : a.compareTo(b);
+            }
+        });
+        for (String r : rest) { if (out.size() >= max) break; out.add(r); }
+        return out;
+    }
+
+    /** How many of these items have the tag. */
+    static int countWith(java.util.List<String> keys, String tag) {
+        int c = 0;
+        for (String key : keys) if (key != null && tagsOf(key, false).contains(tag)) c++;
+        return c;
+    }
+
     /** An item's design type and the mod it comes from, for the search (as Refit Filters' "search by design type"). */
     static String designOf(String key, boolean hullMod) {
         StringBuilder sb = new StringBuilder();

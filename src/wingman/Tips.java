@@ -176,6 +176,7 @@ final class Tips {
             if (d.getRoF() > 0f && !w.isBeam()) t.stats.add(new String[] { "Shots / second", num(d.getRoF()) });
         }
         if (w.getMaxAmmo() > 0 && w.getMaxAmmo() < 100000) t.stats.add(new String[] { "Ammo", String.valueOf(w.getMaxAmmo()) + (w.getAmmoPerSecond() > 0f ? "  (reloads)" : "") });
+        tags(t, "w:" + id, false);
         t.text = description(id, Description.Type.WEAPON);
         return t;
     }
@@ -197,6 +198,7 @@ final class Tips {
             t.text = description(h.getBaseHullId(), Description.Type.SHIP);
         } catch (Throwable e) { /* no craft named */ }
         try { arms(t, f.getVariant()); } catch (Throwable e) { /* no armaments listed */ }
+        tags(t, "f:" + id, false);
         return t;
     }
 
@@ -260,6 +262,20 @@ final class Tips {
         }
     }
 
+    /** The item's tags (what the refit screen's search and TAGS chips find it by), as one line. */
+    private static void tags(Tip t, String key, boolean hullMod) {
+        try {
+            java.util.List<String> tags = RefitFilter.tagsOf(key, hullMod);
+            if (tags.isEmpty()) return;
+            StringBuilder sb = new StringBuilder();
+            for (String tag : tags) {
+                if (sb.length() > 70) { sb.append(", ..."); break; }
+                sb.append(sb.length() > 0 ? ", " : "").append(tag.replace('_', ' '));
+            }
+            t.stats.add(new String[] { "Tags", sb.toString() });
+        } catch (Throwable e) { /* left out */ }
+    }
+
     private static Tip hullMod(String id, String hullSize, ShipEffects.Ship on) {
         HullModSpecAPI m = Global.getSettings().getHullModSpec(id);
         Tip t = new Tip();
@@ -268,6 +284,7 @@ final class Tips {
         try { if (!hullSize.isEmpty()) size = HullSize.valueOf(hullSize); } catch (Throwable e) { /* a cruiser's numbers */ }
         t.kind = "Hull mod" + (m.getManufacturer() == null || m.getManufacturer().isEmpty() ? "" : ",  " + m.getManufacturer());
         t.stats.add(new String[] { "Ordnance points", String.valueOf(m.getCostFor(size)) + "  (" + cap(size.name()) + ")" });
+        tags(t, id, true);
         String text = "";
         try { text = m.getDescription(size); } catch (Throwable e) { /* none */ }
         if (text != null && text.contains("%s")) { // the parameters filled in from the hull mod's own code

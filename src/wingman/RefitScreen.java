@@ -107,7 +107,9 @@ final class RefitScreen {
    private int sliderDrag;
    /** A click on the filter rows: index F_TOGGLE + n a toggle, F_STAT + n a slider stat, F_SORT + n a sort, and the rest. */
    private static final int H_FILTER = 11;
-   private static final int F_TOGGLE = 0, F_STAT = 100, F_SORT = 200, F_SLIDER = 300, F_FOLD = 301, F_RESET = 302;
+   private static final int F_TOGGLE = 0, F_STAT = 100, F_SORT = 200, F_SLIDER = 300, F_FOLD = 301, F_RESET = 302, F_TAG = 400;
+   /** The TAGS chips drawn this frame, by index (F_TAG + i). */
+   private final List<String> tagChips = new ArrayList<String>();
    private static final String SMALL = "graphics/fonts/orbitron12condensed.fnt";
    private static final int PAGE = 20;
    private List<RefitScreen.Option> cached;
@@ -821,19 +823,58 @@ final class RefitScreen {
       return d;
    }
 
-   /** Every word searched for is in the item's name or id, or its design type or mod (as Refit Filters searches). */
+   /**
+    * Every word searched for is in the item's name or id, its design type or mod (as Refit Filters searches), or its
+    * tags (RefitFilter.tagsOf: "pd", "kinetic", "strike", a mod's name...); a word starting with '#' must be one of
+    * its tags exactly ("#pd": point defense only, not a name with "pd" in it). The TAGS chips add and take away such
+    * words.
+    */
    private boolean matches(RefitScreen.Option var1, RefitScreen.Row var2, FriendRefit.Names var3) {
-      String var4 = (var1.name != null ? var1.name : (var2.kind == 5 ? var3.mod(var1.key) : var3.item(var1.key))) + " " + var1.key;
-      var4 = var4.toLowerCase() + " " + design(var1.key, var2.kind == 5);
+      boolean mod = var2.kind == 5;
+      String var4 = (var1.name != null ? var1.name : (mod ? var3.mod(var1.key) : var3.item(var1.key))) + " " + var1.key;
+      var4 = var4.toLowerCase() + " " + design(var1.key, mod) + " " + tagText(var1.key, mod);
 
       for (String var8 : this.search.toLowerCase().trim().split("\\s+")) {
-         if (!var4.contains(var8)) {
+         if (var8.startsWith("#")) {
+            if (var8.length() > 1 && !RefitFilter.hasTag(var1.key, mod, var8.substring(1))) return false;
+         } else if (!var4.contains(var8)) {
             return false;
          }
       }
 
       return true;
    }
+
+   /** An item's tags as one string for the plain search ("pd kinetic strike ..."). */
+   private static String tagText(String key, boolean hullMod) {
+      StringBuilder sb = new StringBuilder();
+      for (String t : RefitFilter.tagsOf(key, hullMod)) sb.append(t).append(' ');
+      return sb.toString();
+   }
+
+   /** The '#' tags in the search, as chosen by the TAGS chips or typed. */
+   private java.util.Set<String> chosenTags() {
+      java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+      for (String w : this.search.toLowerCase().trim().split("\\s+")) if (w.length() > 1 && w.startsWith("#")) out.add(RefitFilter.norm(w.substring(1)));
+      return out;
+   }
+
+   /** A TAGS chip clicked: its '#' word added to the search, or taken out if it is there. */
+   private void toggleTag(String tag) {
+      String word = "#" + tag;
+      StringBuilder sb = new StringBuilder();
+      boolean had = false;
+      for (String w : this.search.trim().split("\\s+")) {
+         if (w.isEmpty()) continue;
+         if (w.equalsIgnoreCase(word)) { had = true; continue; }
+         sb.append(sb.length() > 0 ? " " : "").append(w);
+      }
+      if (!had) sb.append(sb.length() > 0 ? " " : "").append(word);
+      this.search = sb.length() > SEARCH_MAX ? this.search : sb.toString();
+   }
+
+   /** Longest search (typed or built by the TAGS chips). */
+   private static final int SEARCH_MAX = 80;
 
    private void addFrom(List<RefitScreen.Option> var1, List<RefitData.Item> var2, String var3, RefitData.Market var4, RefitScreen.Row var5, WeaponSlotAPI var6) {
       Iterator var7 = var2.iterator();
@@ -1077,7 +1118,7 @@ final class RefitScreen {
             if (!this.search.isEmpty()) {
                this.search = this.search.substring(0, this.search.length() - 1);
             }
-         } else if (var2 >= ' ' && var2 < 127 && this.search.length() < 32) {
+         } else if (var2 >= ' ' && var2 < 127 && this.search.length() < SEARCH_MAX) {
             this.search = this.search + var2;
          }
 
@@ -2825,11 +2866,12 @@ final class RefitScreen {
          var8 -= 32.0F;
       }
 
-      if (var1.kind == 0 || var1.kind == 1) {
-         var8 = this.filterBlock(RefitFilter.of(var1.kind == 1), var3, var8, var5) - 4.0F;
-      }
-
       List var39 = this.options(var1, var2, true);
+      if (var1.kind == 0 || var1.kind == 1) {
+         List<String> shownKeys = new ArrayList<String>();
+         for (Object o : var39) shownKeys.add(((RefitScreen.Option)o).key);
+         var8 = this.filterBlock(RefitFilter.of(var1.kind == 1), var3, var8, var5, shownKeys) - 4.0F;
+      }
       if (var39.isEmpty() || var39.size() == 1 && ((RefitScreen.Option)var39.get(0)).key == null && var1.kind != 5) {
          this.ui
             .text(
@@ -3045,7 +3087,7 @@ final class RefitScreen {
     * Refit Filters' rows over the weapon or wing cards: a head (click to fold; how many filters are on; RESET), the
     * toggles (wrapping), the slider for one stat with its stat buttons, and the sort row. Returns the y under them.
     */
-   private float filterBlock(RefitFilter f, float x, float top, float w) {
+   private float filterBlock(RefitFilter f, float x, float top, float w, List<String> shownKeys) {
       float h = 22f, gap = 4f, lh = Style.lineHeight(SMALL);
       if (!this.filtersFoldSet) {
          this.filtersFoldSet = true;
@@ -3160,7 +3202,33 @@ final class RefitScreen {
          this.filterChip(cx, y - h, cw, h, label, onIt, CYAN, F_SORT + i);
          cx += cw + 4f;
       }
-      return y - h - gap;
+      y -= h + gap;
+      // the TAGS chips: the tags of what is listed, most common first (at most two lines); a click adds "#tag" to the
+      // search (only items with that tag), again takes it out
+      this.tagChips.clear();
+      java.util.Set<String> chosen = this.chosenTags();
+      List<String> tags = RefitFilter.chipTags(shownKeys, chosen, 40);
+      if (!tags.isEmpty()) {
+         Style.text("TAGS", SMALL, Style.DIM, x + 2f, y - (h - lh) / 2f, 60f);
+         cx = x + Style.width("SORT", SMALL) + 12f;
+         int lines = 1;
+         for (String tag : tags) {
+            boolean onIt = chosen.contains(tag);
+            int count = RefitFilter.countWith(shownKeys, tag);
+            String label = tag.replace('_', ' ') + (onIt ? "" : "  " + count);
+            float cw = Style.width(label, SMALL) + 14f;
+            if (cx + cw > x + w && cx > x) {
+               if (++lines > 2) break;
+               cx = x;
+               y -= h + gap;
+            }
+            this.filterChip(cx, y - h, cw, h, label, onIt, Panel.WARN, F_TAG + this.tagChips.size());
+            this.tagChips.add(tag);
+            cx += cw + 4f;
+         }
+         y -= h + gap;
+      }
+      return y;
    }
 
    /** A click on the filter rows. */
@@ -3170,6 +3238,13 @@ final class RefitScreen {
          return;
       }
       if (row == null || row.kind != 0 && row.kind != 1) return;
+      if (index >= F_TAG) {
+         int i = index - F_TAG;
+         if (i < this.tagChips.size()) this.toggleTag(this.tagChips.get(i));
+         this.cardScroll = 0;
+         this.optAt = 0;
+         return;
+      }
       RefitFilter f = RefitFilter.of(row.kind == 1);
       if (index == F_RESET) {
          f.reset();
@@ -3233,7 +3308,7 @@ final class RefitScreen {
       String var15 = var1.kind == 5 ? "hull mods" : (var1.kind == 1 ? "fighter wings" : "weapons");
       boolean var16 = System.currentTimeMillis() / 400L % 2L == 0L;
       String var17 = this.search.isEmpty() && !this.typingSearch
-         ? "Type to find " + var15 + " by name  (Ctrl+F)"
+         ? "Type to find " + var15 + " by name or tag, #tag for that tag only  (Ctrl+F)"
          : this.search + (this.typingSearch && var16 ? "_" : "");
       // one line: the hint is cut at its end, what is typed keeps its end in view
       if (this.search.isEmpty() && !this.typingSearch) {

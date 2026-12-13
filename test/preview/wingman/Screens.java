@@ -406,6 +406,9 @@ final class Screens {
         out.add(new Shot("refit-search", 1920, 1080, -1, -1, new Runnable() { public void run() {
             searchFor = "autoc"; refit(false); searchFor = "";
         } }));
+        out.add(new Shot("refit-tags", 1920, 1080, -1, -1, new Runnable() { public void run() {
+            searchFor = "#kinetic"; refit(false); searchFor = "";
+        } }));
         out.add(new Shot("refit-whole", 1920, 1080, -1, -1, new Runnable() { public void run() { whole = true; refit(false); whole = false; } }));
         out.add(new Shot("refit-tip", 1920, 1080, 1600, 770, new Runnable() { public void run() { refit(false); try { Thread.sleep(300); } catch (Exception e) { } refit(false); } }));
         out.add(new Shot("refit-groups", 1920, 1080, -1, -1, new Runnable() { public void run() { groupsShot = true; refit(false); groupsShot = false; } }));

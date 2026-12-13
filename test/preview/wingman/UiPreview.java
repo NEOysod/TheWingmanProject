@@ -298,6 +298,7 @@ public class UiPreview {
     }
 
     static Object fakeWeapon(final String id) {
+        final int h = Math.abs(id.hashCode() % 1000);
         final Object stats = proxy(com.fs.starfarer.api.combat.WeaponAPI.DerivedWeaponStatsAPI.class, new InvocationHandler() {
             public Object invoke(Object p, Method m, Object[] a) {
                 String n = m.getName();
@@ -314,12 +315,15 @@ public class UiPreview {
                 if (n.equals("getSize")) return com.fs.starfarer.api.combat.WeaponAPI.WeaponSize.MEDIUM;
                 if (n.equals("getMountType") || n.equals("getType")) return com.fs.starfarer.api.combat.WeaponAPI.WeaponType.BALLISTIC;
                 if (n.equals("getPrimaryRoleStr")) return "Anti armor";
-                if (n.equals("getManufacturer")) return "Common";
+                if (n.equals("getManufacturer")) return new String[] { "Common", "Midline", "High Tech", "Low Tech" }[h % 4];
+                if (n.equals("getTags")) return new java.util.HashSet<String>(java.util.Arrays.asList(h % 3 == 0 ? new String[] { "merc", "kinetic3" } : h % 3 == 1 ? new String[] { "rare_bp" } : new String[0]));
+                if (n.equals("isBeam")) return id.contains("Laser") || id.contains("Beam");
+                if (n.equals("usesAmmo")) return h % 2 == 0;
                 if (n.equals("getOrdnancePointCost")) return 12f;
                 if (n.equals("getMaxRange")) return 700f;
                 if (n.equals("getDerivedStats")) return stats;
-                if (n.equals("getDamageType")) return com.fs.starfarer.api.combat.DamageType.HIGH_EXPLOSIVE;
-                if (n.equals("getAIHints")) return java.util.EnumSet.noneOf(com.fs.starfarer.api.combat.WeaponAPI.AIHints.class);
+                if (n.equals("getDamageType")) return new com.fs.starfarer.api.combat.DamageType[] { com.fs.starfarer.api.combat.DamageType.KINETIC, com.fs.starfarer.api.combat.DamageType.HIGH_EXPLOSIVE, com.fs.starfarer.api.combat.DamageType.ENERGY, com.fs.starfarer.api.combat.DamageType.FRAGMENTATION }[(h / 4) % 4];
+                if (n.equals("getAIHints")) return h % 5 == 0 ? java.util.EnumSet.of(com.fs.starfarer.api.combat.WeaponAPI.AIHints.PD) : h % 5 == 1 ? java.util.EnumSet.of(com.fs.starfarer.api.combat.WeaponAPI.AIHints.STRIKE) : java.util.EnumSet.noneOf(com.fs.starfarer.api.combat.WeaponAPI.AIHints.class);
                 return zero(m.getReturnType());
             }
         });
