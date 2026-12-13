@@ -583,6 +583,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         prof.mark(1);
         takeRememberedShip();
         reboard();
+        if (instantTransfer) InstantTransfer.step(engine); // before the shuttle is seen as our ship (see watchPlayerShip)
         watchPlayerShip(conn);
         sendSubsystems(conn);
         reportReady(conn);
@@ -1151,6 +1152,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private int fighterBounces;
+    /** The host's rule: Transfer Command takes us into the ship at once (see InstantTransfer, Msg.RULES). */
+    private boolean instantTransfer;
 
     private void watchPlayerShip(Conn conn) {
         ShipAPI ps = engine.getPlayerShip();
@@ -1463,6 +1466,14 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 welcomed = true;
                 WingmanTitlePlugin.sendLunaKeys(link.getConn());
                 Ui.say(engine, "Co-op: joined " + host + "'s game (up to " + max + " players).");
+                break;
+            }
+            case Msg.RULES: { // the host's rules for this PC's own game
+                byte[] d = p.data;
+                int f = d != null && d.length > 0 ? d[0] : 0;
+                boolean was = instantTransfer;
+                instantTransfer = (f & Msg.RULE_INSTANT_TRANSFER) != 0;
+                if (instantTransfer && !was) Ui.say(engine, "Co-op: the host has instant ship transfer on: Transfer Command takes you straight there.");
                 break;
             }
             case Msg.REJECT:

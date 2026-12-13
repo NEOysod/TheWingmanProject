@@ -136,6 +136,13 @@ public final class Msg {
     public static final byte BUILD = 86;
     /** This PC's Wingman build, set when the game loads (for BUILD and the log). */
     public static volatile String ownBuild = "";
+    /**
+     * host -> joiner: the host's rules a joiner's own game must follow, at the start of a battle and when one changes:
+     * byte flags (1: instant ship transfer, see InstantTransfer). Builds without it ignore it (and keep the shuttle).
+     * (89: 87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
+     */
+    public static final byte RULES = 89;
+    public static final byte RULE_INSTANT_TRANSFER = 1;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

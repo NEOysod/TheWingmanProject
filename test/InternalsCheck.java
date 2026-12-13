@@ -108,6 +108,9 @@ public class InternalsCheck {
         // TitleMenu
         String widget = "com.fs.starfarer.title.B";
         hasField("TitleMenu", "com.fs.starfarer.title.TitleScreenState", "titleWidget", widget, false);
+        // InstantTransfer: the command shuttle's AI and its destination
+        hasMethod("InstantTransfer getAI", "com.fs.starfarer.combat.entities.Ship", "getAI", "com.fs.starfarer.combat.ai.AI");
+        hasField("InstantTransfer to", "com.fs.starfarer.combat.ai.movement.maneuvers.TransferCommandAI", "to", "com.fs.starfarer.combat.entities.Ship", false);
         hasMethod("TitleMenu hide", widget, "hide", "void");
         hasMethod("TitleMenu show", widget, "show", "void");
         hasField("TitleMenu gameBusy", "com.fs.starfarer.title.TitleScreenState", "dialogType", "com.fs.starfarer.title.TitleScreenState$o", false);

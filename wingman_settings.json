@@ -20,6 +20,10 @@
     # all ships and pressed ready, and you press Enter. false: battles start immediately.
     "readyCheck": true,
 
+    # true: Transfer Command takes every player (you and your friends) into the chosen ship at once, without
+    # flying there in the command shuttle. false: the game's shuttle, as in single player.
+    "instantTransfer": false,
+
     # Mod list check when someone joins. Joiners whose mods differ from yours are refused and told why.
     #   "content": mods must match in id and version, except mods marked as utility (UI and tools)
     #   "all":     every enabled mod must match, utility mods included

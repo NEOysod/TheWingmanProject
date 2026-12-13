@@ -493,6 +493,24 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
 
     private final Prof prof = new Prof("network", "ships", "wrecks", "missiles", "shots", "firing", "players", "orders+map", "damage", "updates");
 
+    /** The RULES flags last sent to everyone (-1: none yet). */
+    private int rulesSent = -1;
+
+    private byte[] rules() {
+        int f = cfg.instantTransfer ? Msg.RULE_INSTANT_TRANSFER : 0;
+        return new byte[] { (byte) f };
+    }
+
+    /** A rule changed in the settings while the battle runs: everyone is told. */
+    private void sendRulesIfChanged() {
+        int f = rules()[0];
+        if (f == rulesSent) return;
+        boolean first = rulesSent < 0;
+        rulesSent = f;
+        if (first) return; // (each player gets them with the battle, as it is sent)
+        for (HostSession.Player p : session.getPlayers()) if (!p.needsSync) p.conn.send(Msg.RULES, new byte[] { (byte) f });
+    }
+
     private void step() {
         prof.begin();
         liveEngine = engine;
@@ -501,6 +519,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         wingman.api.WingmanAPI.deliver();
         markPilots();
         for (HostSession.Player p : session.getPlayers()) slots.put(p.name, p.slot);
+        sendRulesIfChanged();
+        if (cfg.instantTransfer) InstantTransfer.step(engine); // the host's own Transfer Command
         stats.tick();
         // Picks from joiners still on their title screen (the pre-battle lobby): kept for when they come in.
         if (CampaignLobby.handlePicks(session, cfg, false)) CampaignLobby.battleStarted(session, cfg);
@@ -606,6 +626,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (!campaignCopyTried) { campaignCopyTried = true; campaignCopy = HostCampaign.build(engine); } // once per battle
             if (!lunaCopyTried) { lunaCopyTried = true; lunaCopy = LunaCopy.encodeHost(); } // once per battle
             if (lunaCopy != null) p.conn.send(Msg.LUNA, lunaCopy); // before the ships: hullmods read settings as they are built
+            p.conn.send(Msg.RULES, rules());
             if (campaignCopy != null) p.conn.send(Msg.CAMPAIGN, campaignCopy); // before BATTLE_INFO: the joiner's stand-in is set up from both
             p.conn.send(Msg.BATTLE_INFO, environment.battleInfo(engine));
             byte[] nebula = environment.nebula(engine);

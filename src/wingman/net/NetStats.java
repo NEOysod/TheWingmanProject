@@ -87,6 +87,7 @@ public final class NetStats {
             case Msg.SHOT_FATES: return "shot fates";
             case Msg.VISUALS: return "host-only effects";
             case Msg.PACE: return "battle pace";
+            case Msg.RULES: return "host rules";
             case Msg.WISH: return "wish list changes";
             case Msg.WISH_LIST: return "wish lists";
             case Msg.INPUT_MODE: return "controls mode";
