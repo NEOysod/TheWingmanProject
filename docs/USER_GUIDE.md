@@ -78,6 +78,11 @@ and in a campaign friends can connect as soon as you load your save, while you a
    **What things really do:** hover a hull mod (fitted or in the add list) or an officer's skill (on the ship card
    or a level-up card): below its description is what it changes on your ship, each number before and after, and
    what building it in as an S-mod would add. Effects that only act in battle can't be shown there.
+   **Filters, sort and tags:** with a weapon slot or fighter bay picked, FILTERS & SORT narrows the list (damage
+   type, beam or projectile, PD, ammo; a slider for range, DPS and more) and sorts it. The search finds items by
+   name, design type, mod or tag ("pd", "kinetic", "strike", a mod's name); **#tag** finds only items with that tag.
+   The TAGS row under the filters lists the tags of what is shown, with how many have each: click one to show only
+   those, again to take it off. An item's pop-up lists its tags.
    **Arcs and zoom:** point at a slot ring to see its firing arc out to its weapon's range; zoom the ship with the
    mouse wheel or the - / + buttons.
    **Refit in the game's own screen:** on your ship's refit page press **G**, leave CO-OP (Esc), open Missions >
@@ -275,7 +280,9 @@ start **Wingman: Join Game** instead. It does the same thing.
 | Step 2, ready check (joiner) | Enter / Backspace | Ready / not ready; back to step 1 to change ship |
 | Battle (joiner) | Transfer Command | Take the helm of the targeted friendly ship |
 | Battle (joiner) | U | Autopilot on / off |
-| Battle (joiner) | F9 | Sync view on / off: where the host's newest update had each ship, and how this PC shows it |
+| Battle (joiner) | F9 | Sync view on / off: where the host's newest update had each ship, and how this PC shows it; its last line says where the position updates' bytes go |
+| Battle (joiner, no ship of your own) | [ / ] | Watch the previous / next player (the host first), then a free camera |
+| Battle (joiner, free camera) | W A S D | Move the camera |
 | Battle (joiner) | Enter at the bottom edge | Retreat with your ship |
 
 ---
@@ -313,6 +320,7 @@ You do not need to change anything to play. The defaults aim for the smoothest p
 | Players, host included | 4 | 4 is what the mod is built for. The settings offer up to 64; any number up to 255 can be typed into `wingman_settings.json`. More means more bandwidth and more work for the host's PC. |
 | Largest ship a joiner may fly | CAPITAL_SHIP | CAPITAL_SHIP means no limit. |
 | Ready check before a battle | on | Hold the battle while everyone chooses a ship, then until everyone is ready. |
+| Instant ship transfer | off | Transfer Command takes every player (host and friends) straight into the chosen ship, without the command shuttle. |
 | Friends can connect on the campaign map | on | Friends connect as soon as you load a save, see your fleet and pick their ships. Off: only once a battle starts. |
 | Mod list check | content | content: mods must match except utility mods. all: every mod. off: no check. |
 | Port | 24816 | Must be the same for everyone. |

@@ -258,6 +258,17 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
 | 76 | CHAT | both | joiner → host: a line (≤ 200 characters, ≤ 6 per 10 s, control characters dropped). Host → all: P number, name, line; `ChatLog` keeps the last 100 on each PC |
 | 64 | REFIT_DATA | host → joiner | what the refit screen shows (`RefitData`, 6.8): the ship (weapons by slot ≤ 160, bays ≤ 20, hull mods, S-mods, permanent mods ≤ 600 each; OP, vents, capacitors and S-mods with their limits), credits, story points, cargo, storage, submarkets (≤ 8: name, tariff, usable or why not, stock, what each won't sell or buy), known hull mods (≤ 600), base values (≤ 2,000); ≤ 300 items per list |
 
+- **`RULES` (89, host → joiner):** byte flags for rules a joiner's own game follows; sent with each battle's
+  sync and again when one changes (`sendRulesIfChanged`). Bit 1: instant ship transfer (`InstantTransfer`: the
+  command shuttle's destination read from the game's `TransferCommandAI.to` with a method handle, the player put
+  there with `setPlayerShipExternal` and the shuttle removed; host for itself, joiners for themselves). Older
+  builds ignore it. (87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
+- **Update bytes by part** (`SnapshotCodec.PART_NAMES`, `Encoder.lastParts`, `Decoder.takeParts`): each ship
+  field's varint goes to its part (`SHIP_PART`), ids and field masks to "ids and masks", turret angles and shot
+  totals to "firing and turrets", missiles whole; the host adds the update it actually sends (`HostSession`, after
+  `Budget.fit`), the joiner what it reads; `NetStats.report` ends with them, and F9 shows the last second.
+  `test/wingman/net/PartsTest` checks every byte is counted once and both ends agree.
+
 ### 4.7 Steady controls (`InputBuffer`, host setting `steadyControls`, off by default)
 
 Without it the host takes a joiner's newest controls each frame. Two sets that arrive in the same host frame
@@ -672,7 +683,7 @@ changes in the host's campaign until the host accepts a refit.
   and sort row, applied after the search, with what can be had before what is locked before what is only wished
   for) and cards of what fits (`WeaponSlotAPI.weaponFits`) with picture (a weapon's under, base and barrel layered
   on its pivot: `ShipPicture.weaponIcon`), OP, source, count and price, two to a row, "leave it empty"
-  first, greyed when it can't be bought; the search matches name, id, design type and source mod; for a hull mod, TAKE OFF / PUT BACK, BUILD IN (1 SP), UNDO; vents and
+  first, greyed when it can't be bought; the search matches name, id, design type, source mod and tags (`RefitFilter.tagsOf`; a word starting with # must be a tag exactly), and a TAGS row of chips under the filters (`chipTags`: the listed items' tags by count, two lines at most) adds or takes out such #tags; for a hull mod, TAKE OFF / PUT BACK, BUILD IN (1 SP), UNDO; vents and
   capacitors, -5 - + +5; the note, a box to click and type in. Bottom: SEND TO HOST (green when it can go), START
   OVER, BACK, and the host's last answer. Clicks are read by the title plugin's drawing (press edge) and matched
   against what was drawn where; the mouse wheel over the tiles or the cards scrolls them. Keys still work (Up/Down
@@ -728,7 +739,9 @@ changes in the host's campaign until the host accepts a refit.
 
 `prepare()` (first frames): marks the engine (`CLIENT_FLAG`), removes the enemy stand-in ship, makes the player
 stand-in ship (the placeholder) invisible, collision-less and invulnerable, starts orders and environment, and
-sends `SYNC_REQ` and `CLAIM -1` (or opens the join form if not connected). Then `step()`:
+sends `SYNC_REQ` and `CLAIM -1` (or opens the join form if not connected). Then `step()`: With no ship of its own the joiner sits in the placeholder, which rides along with the ship being watched
+(`keepPlaceholderOutOfTheWay`): the host's, or another player's chosen with [ and ] (`watchCameraKeys`, from the
+lobby's players and their ships), or a free camera moved with W A S D at 1500 units a second times the zoom.
 
 1. Link state: before `WELCOME` a failure returns to the join form; after it, reconnecting starts (7.13).
 2. Placeholder rides with the host's flagship so the camera follows the fight.
