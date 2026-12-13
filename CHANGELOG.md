@@ -4,6 +4,16 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Start of a battle: others' ships no longer fast-forward when the first updates arrive.** Before the first
+  update the joiner tells the shown-moment clock "no update yet" with -1, but the clock only took -100 or lower to
+  mean that, so it held the shown moment still until updates came, then raced (up to 4x) to catch up, and the log
+  counted those frames as a stall. Now any negative time (or none) means "no update yet" (StallTest checks it).
+- **Code tidy, no change in play** (from a code review): the rule for measuring a ship's acceleration from two
+  updates is now one method (`Guess.measure`) used by both the joiner's smoothing and the host's choice of what
+  to send, so the two can't drift apart (new MeasureTest feeds both the same updates and compares); the host's
+  per-ship notes have names instead of numbered slots; the shown-moment clock's position and speed can only be
+  changed by the clock itself. `build.sh` now stops if making the jar fails (it used to say "Built" anyway) and
+  warns when the script sandbox check is skipped for want of python3.
 - **A stall on the road no longer sends ships flying off and snapping back.** When updates stopped for a second or
   two (a road holding everything up, then delivering it in one burst), others' ships were guessed on for up to a
   second at their last speed, then put straight to the burst's news in one frame. Now:

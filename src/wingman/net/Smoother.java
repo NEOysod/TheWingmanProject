@@ -54,12 +54,19 @@ public final class Smoother {
      */
     public static final class ShowClock {
         public static final float AHEAD = 0.25f, EASE = 0.15f, CATCH = 0.4f, MAX_RATE = 4f, MIN_RATE = 0.5f, RESET = 3f;
-        public float shown = Float.NaN, slope = 1f;
+        private float shown = Float.NaN, slope = 1f;
+        /** The host moment shown, as step() last set it (NaN before the first step). */
+        public float shown() { return shown; }
+        /** How fast the shown moment ran in the last step against the battle's own time (1: in step). */
+        public float slope() { return slope; }
+        /** Host time is never negative: a newest below 0 (or NaN) means no update has come yet. */
+        public static boolean hasNewest(float newest) { return newest >= 0f; }
         /** For the log: frames held by a stall, frames run fast or slow to catch up, steps made at once. */
         public int heldFrames, catchFrames, resets;
         /** The most the shown moment has been behind (s), since asked. */
         public float worstBehind;
 
+        /** {@code newest}: the host time of the newest update here; below 0 or NaN before the first (see hasNewest). */
         public float step(float target, float newest, float amount) {
             if (!(amount > 0f)) { slope = 1f; return Float.isNaN(shown) ? target : shown; } // paused
             if (Float.isNaN(shown) || Math.abs(target - shown) > RESET) {
@@ -75,7 +82,7 @@ public final class Smoother {
             if (rate > 1f && next > target) next = target;      // caught up: not past it
             if (rate < 1f && next < target) next = target;
             // never further than AHEAD (and a little) past the newest update: a stall slows it to a stop
-            if (newest > -100f) {
+            if (hasNewest(newest)) {
                 float over = shown - newest;
                 if (over > AHEAD) {
                     float k = Math.max(0f, 1f - (over - AHEAD) / EASE);
@@ -115,6 +122,9 @@ public final class Smoother {
         /** Where the newest update put it (the host's figures, at newestTime). */
         public float newestX() { return count == 0 ? 0f : x[head]; }
         public float newestY() { return count == 0 ? 0f : y[head]; }
+        /** The acceleration held with the newest update (given, or measured by Guess.measure). */
+        public float newestAx() { return count == 0 ? 0f : ax[head]; }
+        public float newestAy() { return count == 0 ? 0f : ay[head]; }
 
         /** An update's state for this copy. Older than the newest held (reordered): ignored. */
         public void push(float hostTime, float px, float py, float pvx, float pvy, float pax, float pay,
@@ -127,15 +137,10 @@ public final class Smoother {
             // half the old), the way the host's Budget measures it from what it sent (see Guess), so both ends
             // guess alike.
             if (Float.isNaN(pax) || Float.isNaN(pay)) {
-                float mx2 = 0f, my2 = 0f;
-                if (count > 0) {
-                    float dt = hostTime - t[head];
-                    if (dt > 0.01f && dt <= 0.5f) {
-                        mx2 = Guess.blend(ax[head], (pvx - vx[head]) / dt, pvx, pvy);
-                        my2 = Guess.blend(ay[head], (pvy - vy[head]) / dt, pvx, pvy);
-                    }
-                }
-                pax = mx2; pay = my2;
+                boolean has = count > 0;
+                float dt = has ? hostTime - t[head] : 0f;
+                pax = Guess.measure(has, has ? ax[head] : 0f, has ? vx[head] : 0f, pvx, dt, pvx, pvy);
+                pay = Guess.measure(has, has ? ay[head] : 0f, has ? vy[head] : 0f, pvy, dt, pvx, pvy);
             }
             head = (head + 1) % N;
             if (count < N) count++;

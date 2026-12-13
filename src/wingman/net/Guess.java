@@ -59,6 +59,20 @@ public final class Guess {
         out[0] = px; out[1] = py; out[2] = cx * s; out[3] = cy * s;
     }
 
+    /** Updates further apart than this (s) say too little about acceleration; closer than MEASURE_MIN, too noisy. */
+    public static final float MEASURE_MIN = 0.01f, MEASURE_MAX = 0.5f;
+
+    /**
+     * The acceleration (one axis) to carry on with after a new real state: measured from the speed change since the
+     * previous one ({@code dt} seconds before) and blended with the old measure; 0 when there is no previous state or
+     * the gap is outside MEASURE_MIN..MEASURE_MAX. The one rule for both ends: the joiner's track (Smoother.Track)
+     * and the host's Budget, which must guess the joiner's copy exactly as the joiner does.
+     */
+    public static float measure(boolean hasOld, float oldAcc, float oldV, float newV, float dt, float vx, float vy) {
+        if (!hasOld || !(dt > MEASURE_MIN && dt <= MEASURE_MAX)) return 0f;
+        return blend(oldAcc, (newV - oldV) / dt, vx, vy);
+    }
+
     /**
      * A new measure of acceleration from two speeds: half the new, half the old, held to what a ship can do
      * (a burst or a knock measured as acceleration would send the guess wild).

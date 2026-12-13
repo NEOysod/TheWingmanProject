@@ -5354,13 +5354,13 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     /** The host moment others' ships are shown at this frame (see Smoother.ShowClock), worked out once a frame. */
     private float shipShow() {
         if (shipClockAt != clock) { shipClockAt = clock; shipClock.step(showAim(), newestHostTime, frameAmount); }
-        return shipClock.shown;
+        return shipClock.shown();
     }
 
     /** As shipShow, for missiles (never the jitter buffer's moment: a missile's end is the host's hit, not delayed). */
     private float missileShow() {
         if (missileClockAt != clock) { missileClockAt = clock; missileClock.step(clock - gapMin, newestHostTime, frameAmount); }
-        return missileClock.shown;
+        return missileClock.shown();
     }
 
     /** The battle timeline (setting recordTimeline), joiner side: where each ship was shown, 10 a second. */
@@ -5873,7 +5873,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             loc.set(tr.sx, tr.sy);
             if (leapt && tr.jumpedNow) teleportTrail(pp, fromX - loc.x, fromY - loc.y);
             if (leapt && Timeline.on(this)) timelineEvent("snap " + pp.netId + " " + Math.round(Math.hypot(fromX - loc.x, fromY - loc.y)));
-            ship.getVelocity().set(tr.mvx * shipClock.slope, tr.mvy * shipClock.slope);
+            ship.getVelocity().set(tr.mvx * shipClock.slope(), tr.mvy * shipClock.slope());
             smoothed = true;
             if (buffered) { bufferedFrames++; if (tr.between) bufferedBetween++; }
         } else {
@@ -5907,7 +5907,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             // turns with its ship
         } else if (smoothed) {
             ship.setFacing(pp.track.sf);
-            ship.setAngularVelocity(pp.track.mw * shipClock.slope);
+            ship.setAngularVelocity(pp.track.mw * shipClock.slope());
         } else if (!own) {
             float turn = shortestTurn(ship.getFacing(), tf);
             float turnTol = (1.5f + Math.abs(t.angVel) * 0.05f) * slack;
@@ -6107,9 +6107,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             tr.follow(loc.x, loc.y, m.getFacing(), amount, tr.jumpedNow);
             mp.jumped = false;
             loc.set(tr.sx, tr.sy);
-            m.getVelocity().set(tr.mvx * missileClock.slope, tr.mvy * missileClock.slope);
+            m.getVelocity().set(tr.mvx * missileClock.slope(), tr.mvy * missileClock.slope());
             m.setFacing(tr.sf);
-            m.setAngularVelocity(tr.mw * missileClock.slope);
+            m.setAngularVelocity(tr.mw * missileClock.slope());
         } else {
             float dx = tx - loc.x, dy = ty - loc.y;
             // Carried by its own flight at the host's speed; position corrected only beyond a tolerance, as for ships.

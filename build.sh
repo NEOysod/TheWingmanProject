@@ -20,6 +20,8 @@ java -cp build/tools PatchPackage build/classes/wingman/MessageSpy.class com/fs/
 java -cp build/tools PatchPackage build/classes/wingman/MessageSpy.class com/fs/starfarer/klass/C "$FEED" || exit 1
 # (the feed's two ways in, overridden by MessageSpy as o00000: renamed when this build calls them something else)
 if [ "$FEEDCALL" != "o00000" ]; then java -cp build/tools PatchPackage build/classes/wingman/MessageSpy.class o00000 "$FEEDCALL" || exit 1; fi
-jar cf jars/Wingman.jar -C build/classes wingman && # Classes the game's script sandbox would refuse to load (java.lang.reflect, file access): fail now, not in game.
-if command -v python3 >/dev/null 2>&1; then python3 test/sandbox_check.py jars/Wingman.jar || exit 1; fi
+jar cf jars/Wingman.jar -C build/classes wingman || exit 1
+# Classes the game's script sandbox would refuse to load (java.lang.reflect, file access): fail now, not in game.
+if command -v python3 >/dev/null 2>&1; then python3 test/sandbox_check.py jars/Wingman.jar || exit 1
+else echo "WARNING: python3 not found, the script sandbox check was skipped (test/sandbox_check.py)"; fi
 echo "Built jars/Wingman.jar and jars/WingmanAgent.jar"

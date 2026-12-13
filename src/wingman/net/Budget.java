@@ -128,8 +128,7 @@ public final class Budget {
      *  update was used, and the updates came out a fraction of the limit (most entities cost next to nothing). */
     private float perEntity = -1f;
     private long lastNanos;
-    // per entity: priority, updates left out in a row
-    private final Map<Integer, float[]> ships = new HashMap<Integer, float[]>(), missiles = new HashMap<Integer, float[]>();
+    private final Map<Integer, Entry> ships = new HashMap<Integer, Entry>(), missiles = new HashMap<Integer, Entry>();
     /** Where the player is looking (their ship, or the host's), set by the game each frame. */
     public volatile float focusX, focusY;
     public volatile boolean hasFocus;
@@ -176,12 +175,12 @@ public final class Budget {
         // was sent (see Guess; the joiner no longer lets an older guess over that), not from the update the next
         // one is built on, a round trip old (Dec 6).
         for (Snapshot.ShipState st : s.ships) {
-            float[] p = entry(ships, st.netId);
-            p[0] += weight(shownOff(p, st.x, st.y, s.hostTime, 1f), st.x, st.y, st.exact ? 100f : 3f, st.firing != 0L);
+            Entry p = entry(ships, st.netId);
+            p.priority += weight(shownOff(p, st.x, st.y, s.hostTime, 1f), st.x, st.y, st.exact ? 100f : 3f, st.firing != 0L);
         }
         for (Snapshot.MissileState m : s.missiles) {
-            float[] p = entry(missiles, m.id);
-            p[0] += weight(shownOff(p, m.x, m.y, s.hostTime, 2f), m.x, m.y, 1f, false);
+            Entry p = entry(missiles, m.id);
+            p.priority += weight(shownOff(p, m.x, m.y, s.hostTime, 2f), m.x, m.y, 1f, false);
         }
         if (enc.lastKey || full.length <= tokens) {
             // (owed for at most a second: an update in full may be made again each frame while the last one is on
@@ -208,8 +207,8 @@ public final class Budget {
         int taken = 0;
         for (Object o : order) {
             boolean must = o instanceof Snapshot.ShipState
-                    ? ((Snapshot.ShipState) o).exact || ships.get(((Snapshot.ShipState) o).netId)[1] >= FORCE_AFTER
-                    : missiles.get(((Snapshot.MissileState) o).id)[1] >= FORCE_AFTER;
+                    ? ((Snapshot.ShipState) o).exact || ships.get(((Snapshot.ShipState) o).netId).missed >= FORCE_AFTER
+                    : missiles.get(((Snapshot.MissileState) o).id).missed >= FORCE_AFTER;
             if (taken >= room && !must) continue;
             if (o instanceof Snapshot.ShipState) cutDown.ships.add((Snapshot.ShipState) o); else cutDown.missiles.add((Snapshot.MissileState) o);
             taken++;
@@ -231,47 +230,71 @@ public final class Budget {
     }
 
     private float rank(Object o) {
-        return o instanceof Snapshot.ShipState ? ships.get(((Snapshot.ShipState) o).netId)[0] : missiles.get(((Snapshot.MissileState) o).id)[0];
+        return o instanceof Snapshot.ShipState ? ships.get(((Snapshot.ShipState) o).netId).priority : missiles.get(((Snapshot.MissileState) o).id).priority;
     }
 
-    // per entity: [0] priority, [1] updates left out in a row, [2..8] the newest real state sent: x, y, vx, vy,
-    // ax, ay (measured as the joiner's track measures it), host time (-1: none)
-    private static float[] entry(Map<Integer, float[]> m, int id) {
-        float[] p = m.get(id);
-        if (p == null) { p = new float[9]; p[8] = -1f; m.put(id, p); }
+    /** What the budget keeps for one ship or missile. */
+    private static final class Entry {
+        /** Grows each update it is in, back to 0 when sent. */
+        float priority;
+        /** Updates it was left out of in a row (0 the update it is sent; -1 between sent() and left()). */
+        float missed;
+        /** Whether a real state was ever sent; the newest one sent below (what the joiner's copy is carried on from). */
+        boolean sent;
+        float x, y, vx, vy;
+        /** Acceleration, measured as the joiner's track measures it (Guess.measure). */
+        float ax, ay;
+        /** Host time of that state. */
+        float t;
+    }
+
+    private static Entry entry(Map<Integer, Entry> m, int id) {
+        Entry p = m.get(id);
+        if (p == null) { p = new Entry(); m.put(id, p); }
         return p;
     }
 
     private final float[] g = new float[4];
 
     /** How far from (x, y) the joiner's copy is at host time t, carried on from the newest real state sent; -1: none sent. */
-    private float shownOff(float[] p, float x, float y, float t, float maxAge) {
-        if (p[8] < 0f) return -1f;
-        float age = Math.max(0f, Math.min(maxAge, t - p[8]));
-        Guess.carry(p[4], p[5], p[6], p[7], age, GUESS_ACC_REACH, g);
-        float dx = p[2] + g[0] - x, dy = p[3] + g[1] - y;
+    private float shownOff(Entry p, float x, float y, float t, float maxAge) {
+        if (!p.sent) return -1f;
+        float age = Math.max(0f, Math.min(maxAge, t - p.t));
+        Guess.carry(p.vx, p.vy, p.ax, p.ay, age, GUESS_ACC_REACH, g);
+        float dx = p.x + g[0] - x, dy = p.y + g[1] - y;
         return (float) Math.sqrt(dx * dx + dy * dy);
     }
 
     /** The joiner's ship smoothing carries acceleration on for this long (its ACC_REACH). */
     static final float GUESS_ACC_REACH = 0.25f;
 
-    private static void note(float[] p, float x, float y, float vx, float vy, float t) {
-        float dt = p[8] < 0f ? -1f : t - p[8];
-        if (dt > 0.01f && dt <= 0.5f) { p[6] = Guess.blend(p[6], (vx - p[4]) / dt, vx, vy); p[7] = Guess.blend(p[7], (vy - p[5]) / dt, vx, vy); }
-        else if (dt != 0f) { p[6] = 0f; p[7] = 0f; }
-        p[2] = x; p[3] = y; p[4] = vx; p[5] = vy; p[8] = t;
+    /** A real state was sent: what the joiner's copy is carried on from now. */
+    static void note(Entry p, float x, float y, float vx, float vy, float t) {
+        float dt = t - p.t;
+        // the same moment again (an update in full made once more): the same figures, the acceleration stands
+        if (!(p.sent && dt == 0f)) {
+            p.ax = Guess.measure(p.sent, p.ax, p.vx, vx, dt, vx, vy);
+            p.ay = Guess.measure(p.sent, p.ay, p.vy, vy, dt, vx, vy);
+        }
+        p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.t = t; p.sent = true;
     }
 
-    private static void sent(Map<Integer, float[]> m, int id) { float[] p = m.get(id); p[0] = 0f; p[1] = -1f; }
+    private static void sent(Map<Integer, Entry> m, int id) { Entry p = m.get(id); p.priority = 0f; p.missed = -1f; }
 
     /** After sent(): those not sent were left out once more. */
-    private static void left(Map<Integer, float[]> m, int id) { float[] p = m.get(id); p[1] = p[1] < 0f ? 0f : p[1] + 1f; }
+    private static void left(Map<Integer, Entry> m, int id) { Entry p = m.get(id); p.missed = p.missed < 0f ? 0f : p.missed + 1f; }
+
+    /** For tests: the acceleration the budget would carry a ship on with, after these real states were sent. */
+    static float[] measuredAfter(float[][] states) {
+        Entry p = new Entry();
+        for (float[] st : states) note(p, st[1], st[2], st[3], st[4], st[0]);
+        return new float[] { p.ax, p.ay };
+    }
 
     /** Forget entities no longer in updates now and then. */
     private void tidy(Snapshot s) {
         if (ships.size() > s.ships.size() * 2 + 200 || missiles.size() > s.missiles.size() * 2 + 400) {
-            Map<Integer, float[]> keepS = new HashMap<Integer, float[]>(), keepM = new HashMap<Integer, float[]>();
+            Map<Integer, Entry> keepS = new HashMap<Integer, Entry>(), keepM = new HashMap<Integer, Entry>();
             for (Snapshot.ShipState st : s.ships) keepS.put(st.netId, ships.get(st.netId));
             for (Snapshot.MissileState m : s.missiles) keepM.put(m.id, missiles.get(m.id));
             ships.clear(); ships.putAll(keepS);

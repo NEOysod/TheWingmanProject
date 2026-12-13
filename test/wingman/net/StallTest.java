@@ -54,6 +54,14 @@ public class StallTest {
         Smoother.ShowClock sc = new Smoother.ShowClock();
         float worst = 0f, clock = 0f;
         for (int fr = 0; fr < 300; fr++) { clock += 1 / 60f; float newest = (float) Math.floor((clock - 0.03f) * 30f) / 30f; float s = sc.step(clock - 0.03f, newest, 1 / 60f); if (fr > 5) worst = Math.max(worst, Math.abs(s - (clock - 0.03f))); }
+        // before the first update: the joiner passes -1 (its "none"); the clock must run, not hold
+        Smoother.ShowClock first = new Smoother.ShowClock();
+        float fc = 0f, fs = 0f;
+        for (int fr = 0; fr < 120; fr++) { fc += 1 / 60f; fs = first.step(fc, -1f, 1 / 60f); }
+        check("before any update the shown moment runs on (" + Math.round((fc - fs) * 1000f) + " ms behind, " + first.heldFrames + " frames held)", Math.abs(fc - fs) < 0.001f && first.heldFrames == 0);
+        Smoother.ShowClock nan = new Smoother.ShowClock();
+        fc = 0f; for (int fr = 0; fr < 120; fr++) { fc += 1 / 60f; fs = nan.step(fc, Float.NaN, 1 / 60f); }
+        check("NaN as the newest also counts as none", Math.abs(fc - fs) < 0.001f && nan.heldFrames == 0);
         check("with updates arriving steadily it shows just what it did before (" + Math.round(worst * 1000f) + " ms apart at most)", worst < 0.001f);
         System.out.println(failed == 0 ? "STALL PASSED (" + checks + " checks)" : "STALL FAILED (" + failed + " of " + checks + ")");
         System.exit(failed == 0 ? 0 : 1);
