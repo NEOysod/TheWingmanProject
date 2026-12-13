@@ -4,6 +4,21 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Friend refit: filters and sort, as the Refit Filters mod has them** (by Stillwel, from his branch). With a weapon slot or a fighter bay picked,
+  a FILTERS & SORT block sits over the cards (click its head to fold it; it starts folded on a short screen):
+  KIN / HE / EN / FRAG, PROJ / BEAM, PD / NON-PD, AMMO / NO AMMO (wings: their craft weapons' damage types, and
+  FIGHTER / BOMBER / INTERCEPT / SUPPORT); a slider with two ends for one stat at a time (weapons: range, DPS,
+  damage per shot, damage per flux; wings: range, refit time, wing size; each keeps its limits, the slider's top end
+  means no limit); and a sort row (NAME, OP, RANGE, DMG, DPS, EFF; wings NAME, OP, RANGE, REFIT, SIZE; click again
+  to reverse). A click shows that one alone in its group, Shift or Ctrl+click turns it on or off, a click on the last
+  one on turns its group back on. RESET clears them. What can be had still comes before what is locked or only
+  wished for. The search also finds items by design type and by the mod they come from.
+- **Friend refit: a fighter wing's pop-up lists its armaments** (each weapon and how many, its damage type and
+  range) and its craft's hull, armor, shield or phase cloak, top speed, system and range.
+- **Weapon pictures show the whole gun.** The refit screen's cards and tiles, the wish list and the host's refit
+  panel drew only a weapon's base: now its under-picture, base and barrel as in battle (from its .wpn file). Locked
+  items' pictures are faded, as was meant.
+
 - **Start of a battle: others' ships no longer fast-forward when the first updates arrive.** Before the first
   update the joiner tells the shown-moment clock "no update yet" with -1, but the clock only took -100 or lower to
   mean that, so it held the shown moment still until updates came, then raced (up to 4x) to catch up, and the log

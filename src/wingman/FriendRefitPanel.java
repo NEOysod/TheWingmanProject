@@ -336,7 +336,8 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
     private static float item(String key, String text, Color c, float x, float mid, float w, boolean faded) {
         float tx = x;
         if (key != null) {
-            RefitScreen.iconBox(pic(key), x, mid - 14f, 28f, faded);
+            boolean mod = key.startsWith("m:");
+            RefitScreen.itemBox(mod ? key.substring(2) : key, mod, x, mid - 14f, 28f, faded);
             tx += 34f;
         }
         String body = Style.body();
@@ -349,12 +350,6 @@ final class FriendRefitPanel implements CampaignInputListener, CampaignUIRenderi
         Style.text(name, body, Style.DIM, x, top, w * 0.6f);
         Style.textRight(value, body, c, x + w, top);
         return top - Style.lineHeight(body) - 6f;
-    }
-
-    private static com.fs.starfarer.api.graphics.SpriteAPI pic(String key) {
-        if (key == null) return null;
-        if (key.startsWith("m:")) return RefitScreen.picture(key.substring(2), true);
-        return RefitScreen.picture(key, false);
     }
 
     private static void arrowRight(float x, float y, float len) {
