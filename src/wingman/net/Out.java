@@ -10,6 +10,9 @@ public final class Out {
     private byte[] buf = new byte[256];
     private int n;
 
+    /** Bytes written so far. */
+    public int size() { return n; }
+
     private void need(int more) {
         if (n + more <= buf.length) return;
         byte[] b = new byte[Math.max(buf.length * 2, n + more)];

@@ -18,6 +18,13 @@ public final class NetStats {
 
     static synchronized void sent(byte type, int bytes) { outBytes[type & 0xFF] += bytes; outCount[type & 0xFF]++; }
     static synchronized void received(byte type, int bytes) { inBytes[type & 0xFF] += bytes; }
+    /** Position updates' bytes by part (SnapshotCodec.PART_NAMES): sent by the host, read by a joiner. */
+    private static final long[] parts = new long[SnapshotCodec.PARTS];
+    static synchronized void parts(long[] p) { for (int i = 0; i < parts.length && i < p.length; i++) parts[i] += p[i]; }
+    /** As parts(), for each player one update went to. */
+    static synchronized void parts(long[] p, int times) { for (int i = 0; i < parts.length && i < p.length; i++) parts[i] += p[i] * times; }
+    public static void partsRead(long[] p) { parts(p); }
+
     /** An update that was not sent because earlier ones were still waiting to go out. */
     static synchronized void skipped() { skipped++; }
 
@@ -124,14 +131,43 @@ public final class NetStats {
             if (skipped > 0) sb.append(", ").append(skipped).append(" updates skipped (link backed up)");
             appendTop(sb, "sent", outBytes, out, seconds, true);
             appendTop(sb, "received", inBytes, in, seconds, false);
+            appendParts(sb, seconds);
             line = sb.toString();
         }
         for (int i = 0; i < 256; i++) { outBytes[i] = 0; inBytes[i] = 0; outCount[i] = 0; }
+        java.util.Arrays.fill(parts, 0L);
         skipped = 0;
         wireOut = 0;
         wireIn = 0;
         since = now;
         return line;
+    }
+
+    /**
+     * Where the position updates' bytes went (before compression), biggest first: "Position updates by part:
+     * positions and speeds 2.1 KB/s (45%), firing and turrets 1.0 KB/s (21%), ...". Parts under 2% are summed as
+     * "rest".
+     */
+    private static void appendParts(StringBuilder sb, float seconds) {
+        long total = 0;
+        for (long b : parts) total += b;
+        if (total <= 0) return;
+        Integer[] order = new Integer[parts.length];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() {
+            public int compare(Integer a, Integer b) { return Long.compare(parts[b], parts[a]); }
+        });
+        sb.append(". Position updates by part: ");
+        long rest = 0;
+        boolean first = true;
+        for (int i : order) {
+            if (parts[i] <= 0) continue;
+            if (parts[i] * 50 < total) { rest += parts[i]; continue; }
+            if (!first) sb.append(", ");
+            first = false;
+            sb.append(SnapshotCodec.PART_NAMES[i]).append(' ').append(rate(parts[i], seconds)).append(" (").append(Math.round(parts[i] * 100f / total)).append("%)");
+        }
+        if (rest > 0) sb.append(first ? "" : ", ").append("rest ").append(rate(rest, seconds));
     }
 
     /** The biggest few kinds of message, with their share and (for sent ones) their average size. */

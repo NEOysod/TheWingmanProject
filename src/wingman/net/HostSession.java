@@ -896,6 +896,7 @@ public final class HostSession {
             for (Player p : g) p.budget.offered(data.length);
             if (alone(first, share)) data = first.budget.fit(s, data, enc, base); // (one player per group here)
             boolean key = enc.lastKey;
+            long[] parts = enc.lastParts.clone(); // where this update's bytes went (the last one encoded is the one sent)
             if (g.size() > 1) sharedSends += g.size() - 1;
             for (Player p : g) {
                 boolean sameRoad = p.udp && p.conn.udpOnly();
@@ -907,6 +908,7 @@ public final class HostSession {
                     long wait = keyWait(p.conn.rttMs());
                     if (now - p.udpKeyAt < wait && p.ackTick < p.udpKeyTick) { p.udpKeysHeld++; continue; }
                     udpHost.update(p, s.tick, data);
+                    NetStats.parts(parts);
                     p.udpKeyAt = now;
                     p.udpKeyTick = s.tick;
                     p.needKey = false;
@@ -918,6 +920,7 @@ public final class HostSession {
                 if (key || !p.udp) {
                     // In full, or on the TCP road: by TCP. It will arrive, so the next one can be built on it at once.
                     if (p.conn.sendDroppable(Msg.SNAPSHOT_D, data)) {
+                        NetStats.parts(parts);
                         p.baseTick = s.tick;
                         p.needKey = false;
                         p.budget.clean();
@@ -933,6 +936,7 @@ public final class HostSession {
                     }
                 } else {
                     udpHost.update(p, s.tick, data);
+                    NetStats.parts(parts);
                     p.updatesByUdp++;
                 }
             }

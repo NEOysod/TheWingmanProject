@@ -645,6 +645,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         // Bandwidth meter: detailed every 30 seconds with debug logging; otherwise a short line every two minutes,
         // so a playtest's log says what the mod cost and how evenly updates arrived.
         if (!Dbg.on) {
+            takeUpdateParts();
             String brief = wingman.net.NetStats.report(120f);
             if (brief != null) {
                 Global.getLogger(WingmanClientPlugin.class).info("Wingman traffic (joiner): " + brief
@@ -663,6 +664,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 if (agent != null) Global.getLogger(WingmanClientPlugin.class).info(agent);
             }
         }
+        takeUpdateParts();
         String traffic = Dbg.on ? wingman.net.NetStats.report(30f) : null; // bandwidth meter, one line every 30 seconds
         if (traffic != null) {
             Dbg.info(WingmanClientPlugin.class, "Wingman traffic (joiner): " + traffic);
@@ -1423,6 +1425,37 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     private final wingman.net.SnapshotCodec.Decoder decoder = new wingman.net.SnapshotCodec.Decoder();
+    private final long[] partsTaken = new long[wingman.net.SnapshotCodec.PARTS];
+
+    /** The position updates' bytes by part since last time, into the traffic line's counts (NetStats). */
+    private void takeUpdateParts() {
+        java.util.Arrays.fill(partsTaken, 0L);
+        decoder.takeParts(partsTaken);
+        wingman.net.NetStats.partsRead(partsTaken);
+        if (vizOn) for (int i = 0; i < partsTaken.length; i++) vizParts[i] += partsTaken[i];
+    }
+
+    /** The sync view's last second of position updates by part, and its line. */
+    private final long[] vizParts = new long[wingman.net.SnapshotCodec.PARTS];
+    private String vizPartsLine = "position updates: -";
+
+    /** "position updates 3.1 KB/s: positions and speeds 45%, firing and turrets 21%, ..." over the last second. */
+    private String partsLine(long[] p, float seconds) {
+        long total = 0;
+        for (long b : p) total += b;
+        if (total <= 0) return "position updates: none in the last second";
+        Integer[] order = new Integer[p.length];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        final long[] q = p;
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return Long.compare(q[b], q[a]); } });
+        StringBuilder sb = new StringBuilder("position updates " + Math.round(total / 102.4f / seconds) / 10f + " KB/s (before compression): ");
+        int shown = 0;
+        for (int i : order) {
+            if (p[i] <= 0 || shown >= 6) continue;
+            sb.append(shown++ > 0 ? ", " : "").append(wingman.net.SnapshotCodec.PART_NAMES[i]).append(' ').append(Math.round(p[i] * 100f / total)).append('%');
+        }
+        return sb.toString();
+    }
     private boolean hostEnded;
     private long askedForKeyAt;
     private int udpRepeats;
@@ -2990,6 +3023,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             vizDriftN = 0; vizDriftMoved = 0; vizDriftWorst = 0f; vizDriftAt = nowMs;
             vizCamShown = vizCamShake; vizOwnShown = vizOwnShake; vizCamShare = vizViewFrames == 0 ? -1f : (float) vizCamShakes / vizViewFrames;
             vizCamShake = 0f; vizOwnShake = 0f; vizCamShakes = 0; vizViewFrames = 0;
+            vizPartsLine = partsLine(vizParts, 1f);
+            java.util.Arrays.fill(vizParts, 0L);
         }
         String[] text = {
             "SYNC VIEW (F9)   shown " + Math.round(1000f * (clock - show)) + " ms in the past   newest update " + (age < 0 ? "none" : age + " ms ago")
@@ -3000,6 +3035,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     + (vizDriftShare < 0f ? "-" : Math.round(vizDriftShare * 100f) + "% of ships each frame, worst " + Math.round(vizDriftShown) + " units"),
             "camera shake: " + (vizCamShare < 0f ? "-" : Math.round(vizCamShare * 100f) + "% of frames over 3 units, worst " + Math.round(vizCamShown) + " units")
                     + "   own ship shake: worst " + Math.round(vizOwnShown) + " units",
+            vizPartsLine,
         };
         boolean pushed = Style.push();
         try {

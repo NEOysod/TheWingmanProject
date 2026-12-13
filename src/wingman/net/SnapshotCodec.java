@@ -38,6 +38,28 @@ public final class SnapshotCodec {
     private SnapshotCodec() {}
 
     private static final int SHIP_FIELDS = 17, MISSILE_FIELDS = 8;
+
+    /**
+     * Where an update's bytes go (before compression), for the traffic line's breakdown (NetStats.parts): the host
+     * counts what it sends, a joiner what it reads. Each ship field's bytes go to its part (SHIP_PART); a ship's id
+     * and its field mask to IDS; turret angles and shot counts to FIRE; everything about missiles to MISSILES.
+     */
+    public static final int P_HEADER = 0, P_IDS = 1, P_POS = 2, P_TURN = 3, P_FLUX = 4, P_SHIELD = 5, P_FIRE = 6,
+            P_HULL = 7, P_SYS = 8, P_FLAGS = 9, P_MISSILES = 10, PARTS = 11;
+    public static final String[] PART_NAMES = { "header and pilots", "ids and masks", "positions and speeds",
+            "facing and turning", "flux", "shields", "firing and turrets", "hull and CR", "systems and cloaks", "flags",
+            "missiles" };
+    /** Ship field index -> part (see shipFields). */
+    private static final int[] SHIP_PART = { P_FLAGS, P_POS, P_POS, P_TURN, P_POS, P_POS, P_TURN, P_FLUX, P_FLUX,
+            P_SHIELD, P_FIRE, P_FIRE, P_HULL, P_HULL, P_SYS, P_SYS, P_SYS };
+
+    /** Bytes of a value written with writeVarInt. */
+    static int varIntSize(int v) {
+        long u = v & 0xFFFFFFFFL;
+        int n = 1;
+        while ((u & ~0x7FL) != 0) { n++; u >>>= 7; }
+        return n;
+    }
     /**
      * Past the sent fields, each remembered state also holds how fast its speeds were changing (acceleration and
      * turn acceleration, in the speed field's steps per second). Never sent: both ends work it out from the
@@ -232,22 +254,38 @@ public final class SnapshotCodec {
     }
 
     private static void writeFields(Out out, int[] cur, int[] from, int n, int bits, int wrap, int wrapMask) throws IOException {
+        writeFields(out, cur, from, n, bits, wrap, wrapMask, null, null);
+    }
+
+    /** As above, adding each field's bytes to acc by part (the mask's to IDS; with no part map, all to MISSILES). */
+    private static void writeFields(Out out, int[] cur, int[] from, int n, int bits, int wrap, int wrapMask, long[] acc, int[] part) throws IOException {
         int mask = 0;
         for (int i = 0; i < n; i++) if (cur[i] != from[i]) mask |= 1 << i;
         out.writeVarInt(mask);
+        if (acc != null) acc[part == null ? P_MISSILES : P_IDS] += varIntSize(mask);
         for (int i = 0; i < n; i++) {
             if ((mask & (1 << i)) == 0) continue;
-            out.writeVarInt((bits & (1 << i)) != 0 ? cur[i] ^ from[i] : i == wrap ? zig(around(cur[i] - from[i], wrapMask)) : zig(cur[i] - from[i]));
+            int v = (bits & (1 << i)) != 0 ? cur[i] ^ from[i] : i == wrap ? zig(around(cur[i] - from[i], wrapMask)) : zig(cur[i] - from[i]);
+            out.writeVarInt(v);
+            if (acc != null) acc[part == null ? P_MISSILES : part[i]] += varIntSize(v);
         }
     }
 
     /** Reads into 'into' (which may be the remembered numbers themselves); 'from' is the guess, or zeros. */
     private static void readFields(In in, int[] into, int[] from, int n, int bits, int wrap, int wrapMask) throws IOException {
+        readFields(in, into, from, n, bits, wrap, wrapMask, null, null);
+    }
+
+    private static void readFields(In in, int[] into, int[] from, int n, int bits, int wrap, int wrapMask, long[] acc, int[] part) throws IOException {
+        int before = in.remaining();
         int mask = in.readVarInt();
+        if (acc != null) acc[part == null ? P_MISSILES : P_IDS] += before - in.remaining();
         if ((mask >>> n) != 0) throw new IOException("unknown field in update");
         for (int i = 0; i < n; i++) {
             if ((mask & (1 << i)) == 0) { into[i] = from[i]; continue; }
+            int at = in.remaining();
             int v = in.readVarInt();
+            if (acc != null) acc[part == null ? P_MISSILES : part[i]] += at - in.remaining();
             into[i] = (bits & (1 << i)) != 0 ? from[i] ^ v : i == wrap ? (from[i] + zag(v)) & wrapMask : from[i] + zag(v);
         }
     }
@@ -512,7 +550,12 @@ public final class SnapshotCodec {
             } catch (IOException e) { throw new IllegalStateException(e); }
         }
 
+        /** Where the bytes of the last update encoded went, by part (see PART_NAMES). */
+        public final long[] lastParts = new long[PARTS];
+
         private byte[] pack(Snapshot s, State base) throws IOException {
+            java.util.Arrays.fill(lastParts, 0L);
+            final long[] acc = lastParts;
             if (base != null && base.tick >= s.tick) base = null;
             lastKey = base == null;
             State next = new State();
@@ -525,6 +568,7 @@ public final class SnapshotCodec {
             out.writeVarInt(s.tick);
             if (base != null) out.writeVarInt(base.tick);
             writeHead(out, s);
+            acc[P_HEADER] += out.size();
             float dt = base == null ? 0f : step(base.time, next.time);
             Out body = new Out();
             int good = 0;
@@ -558,12 +602,13 @@ public final class SnapshotCodec {
                 Out out0 = out;
                 out = body;
                 out.writeVarInt(zig(st.netId - prevId));
+                acc[P_IDS] += varIntSize(zig(st.netId - prevId));
                 prevId = st.netId;
                 Rec now = new Rec();
                 if (was == null) {
                     now.f = new int[SHIP_ALL];
                     System.arraycopy(cur, 0, now.f, 0, SHIP_FIELDS);
-                    writeFields(out, now.f, ZERO_SHIP, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK);
+                    writeFields(out, now.f, ZERO_SHIP, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK, acc, SHIP_PART);
                     settle(now.f, null, dt, SHIP_FIELDS, SHIP_SPEEDS);
                 } else {
                     guessShip(was.f, dt, guess);
@@ -577,15 +622,17 @@ public final class SnapshotCodec {
                         if (near) fieldsHeld++; else if (off != 0) fieldsSent++;
                         rec[i] = near ? guess[i] : cur[i];
                     }
-                    writeFields(out, rec, guess, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK);
+                    writeFields(out, rec, guess, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK, acc, SHIP_PART);
                     settle(rec, was.f, dt, SHIP_FIELDS, SHIP_SPEEDS);
                     rec[SHIP_Q] = 0;
                     if (same(rec, was.f, SHIP_ALL)) now.f = was.f; // nothing moved: one array serves both updates
                     else { now.f = new int[SHIP_ALL]; System.arraycopy(rec, 0, now.f, 0, SHIP_ALL); }
                 }
                 // Turret angles and shot totals: which entries changed, and what to.
+                int fireAt = out.size();
                 now.angles = packShorts(out, st.weaponAngles, 254, was == null ? null : was.angles);
                 now.totals = packBytes(out, st.shotTotals, 64, was == null ? null : was.totals);
+                acc[P_FIRE] += out.size() - fireAt;
                 now.f[SHIP_Q] = 0;
                 now.realAt = next.time;
                 next.ships.put(id, now);
@@ -599,6 +646,7 @@ public final class SnapshotCodec {
                     if (kept != null) next.ships.put(e.getKey(), kept);
                 }
             }
+            acc[P_IDS] += varIntSize(good);
             out.writeVarInt(good);
             out.write(body.toByteArray());
             body = new Out();
@@ -628,12 +676,13 @@ public final class SnapshotCodec {
                 Out out0 = out;
                 out = body;
                 out.writeVarInt(zig(m.id - prevId));
+                acc[P_MISSILES] += varIntSize(zig(m.id - prevId));
                 prevId = m.id;
                 int[] now;
                 if (was == null) {
                     now = new int[MISSILE_ALL];
                     System.arraycopy(cur, 0, now, 0, MISSILE_FIELDS);
-                    writeFields(out, now, ZERO_MISSILE, MISSILE_FIELDS, MISSILE_BITS, MISSILE_WRAP, MISSILE_WRAP_MASK);
+                    writeFields(out, now, ZERO_MISSILE, MISSILE_FIELDS, MISSILE_BITS, MISSILE_WRAP, MISSILE_WRAP_MASK, acc, null);
                     settle(now, null, dt, MISSILE_FIELDS, MISSILE_SPEEDS);
                 } else {
                     guessMissile(was, dt, guess);
@@ -643,7 +692,7 @@ public final class SnapshotCodec {
                         if (near) fieldsHeld++; else if (off != 0) fieldsSent++;
                         rec[i] = near ? guess[i] : cur[i];
                     }
-                    writeFields(out, rec, guess, MISSILE_FIELDS, MISSILE_BITS, MISSILE_WRAP, MISSILE_WRAP_MASK);
+                    writeFields(out, rec, guess, MISSILE_FIELDS, MISSILE_BITS, MISSILE_WRAP, MISSILE_WRAP_MASK, acc, null);
                     settle(rec, was, dt, MISSILE_FIELDS, MISSILE_SPEEDS);
                     rec[MISSILE_Q] = 0;
                     if (same(rec, was, MISSILE_ALL)) now = was;
@@ -660,6 +709,7 @@ public final class SnapshotCodec {
                     if (kept != null) { next.missiles.put(e.getKey(), kept); next.missileReal.put(e.getKey(), missileRealAt(base, e.getKey())); }
                 }
             }
+            acc[P_MISSILES] += varIntSize(good);
             out.writeVarInt(good);
             out.write(body.toByteArray());
             ring[s.tick & (HISTORY - 1)] = next;
@@ -732,8 +782,17 @@ public final class SnapshotCodec {
             }
         }
 
+        /** Where the bytes of the updates read went, by part (see PART_NAMES); taken and cleared by takeParts(). */
+        private final long[] parts = new long[PARTS];
+
+        /** The bytes by part since last asked (added into 'into'), then counting afresh. */
+        public void takeParts(long[] into) {
+            for (int i = 0; i < PARTS; i++) { into[i] += parts[i]; parts[i] = 0L; }
+        }
+
         private Snapshot unpack(byte[] data) throws IOException {
             In in = Msg.reader(data);
+            final long[] acc = parts;
             int kind = in.readByte();
             if (kind != 0 && kind != 1) throw new IOException("unknown kind of update " + kind);
             boolean full = kind == 1;
@@ -749,6 +808,7 @@ public final class SnapshotCodec {
             if (latest != null && latest.epoch == ep && snap.tick <= latest.tick) { late++; result = OLD; return null; }
             if (!full && base == null) { missed++; result = NOTHING_TO_BUILD_ON; return null; }
             readHead(in, snap);
+            acc[P_HEADER] += data.length - in.remaining();
             State next = new State();
             next.tick = snap.tick;
             next.epoch = ep;
@@ -756,28 +816,34 @@ public final class SnapshotCodec {
             // Shots are counted from the update last read here, whichever one this update was built on.
             State since = latest != null && latest.epoch == ep ? latest : null;
             float dt = full ? 0f : step(base.time, snap.hostTime);
+            int countAt = in.remaining();
             int n = in.readVarInt();
+            acc[P_IDS] += countAt - in.remaining();
             if (n < 0 || n > 100000) throw new IOException("bad ship count " + n);
             int prevId = 0;
             for (int k = 0; k < n; k++) {
+                int idAt = in.remaining();
                 Integer id = prevId + zag(in.readVarInt());
+                acc[P_IDS] += idAt - in.remaining();
                 prevId = id;
                 Rec was = base == null ? null : base.ships.get(id);
                 Rec now = new Rec();
                 now.f = new int[SHIP_ALL];
                 if (was != null) guessShip(was.f, dt, guess);
-                readFields(in, now.f, was == null ? ZERO_SHIP : guess, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK);
+                readFields(in, now.f, was == null ? ZERO_SHIP : guess, SHIP_FIELDS, SHIP_BITS, SHIP_WRAP, SHIP_WRAP_MASK, acc, SHIP_PART);
                 settle(now.f, was == null ? null : was.f, dt, SHIP_FIELDS, SHIP_SPEEDS);
                 now.f[SHIP_Q] = 0;
                 if (was != null && same(now.f, was.f, SHIP_ALL)) now.f = was.f;
                 Snapshot.ShipState st = new Snapshot.ShipState();
                 st.netId = id;
                 shipFrom(now.f, st);
+                int fireAt = in.remaining();
                 now.angles = readShorts(in, was == null ? null : was.angles);
                 // Always handed on, changed or not: this update may be built on an older one than the last one
                 // read here, and then "no change since that one" is still news to the game. (Never altered once made.)
                 st.weaponAngles = now.angles;
                 now.totals = readBytes(in, was == null ? null : was.totals);
+                acc[P_FIRE] += fireAt - in.remaining();
                 Rec before = since == null ? null : since.ships.get(id);
                 if (now.totals != null && before != null && before.totals != null && before.totals != now.totals
                         && before.totals.length == now.totals.length) {
@@ -818,6 +884,7 @@ public final class SnapshotCodec {
                 }
             }
             if (next.ships.size() > MAX_HELD) throw new IOException("too many ships held: " + next.ships.size());
+            int missilesAt = in.remaining();
             int mn = in.readVarInt();
             if (mn < 0 || mn > 100000) throw new IOException("bad missile count " + mn);
             prevId = 0;
@@ -837,6 +904,7 @@ public final class SnapshotCodec {
                 missileFrom(now, m);
                 snap.missiles.add(m);
             }
+            acc[P_MISSILES] += missilesAt - in.remaining();
             if (base != null) {
                 for (Map.Entry<Integer, int[]> e : base.missiles.entrySet()) {
                     if (next.missiles.containsKey(e.getKey())) continue;

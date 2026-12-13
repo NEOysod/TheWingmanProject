@@ -11,6 +11,13 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   new message that older builds ignore (they keep the shuttle). A shuttle the game hands out when your ship is
   destroyed has no destination and flies as normal. If a game update renames what is read, shuttles fly as normal
   and the log says so once.
+- **Bandwidth breakdown: where the position updates' bytes go.** The traffic line in the log (host and joiner)
+  now ends with "Position updates by part": positions and speeds, firing and turrets, missiles, flux, hull and CR,
+  shields, systems and cloaks, facing and turning, ids and masks, the header and pilots, each with KB/s and its
+  share, biggest first. The host counts each update it actually sends (after any limit cut it down), the joiner
+  each update it reads, and both count an update alike (PartsTest). The joiner's sync view (F9) shows the same for
+  the last second, live. Until now the log said how much the updates took in all, not what in them took it: a
+  limit pinning them at a few KB/s, or one part growing, had to be guessed at.
 - **Friend refit: tag search.** Every weapon, fighter wing and hull mod has tags: damage type (kinetic, he, energy,
   frag), mount and size, beam or projectile, pd, ammo, its AI hints (strike, anti ftr...), its own tags from the
   game's data (weights like "kinetic3" left out), design type and mod; wings their role and craft weapons' damage;
