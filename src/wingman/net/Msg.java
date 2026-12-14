@@ -143,6 +143,12 @@ public final class Msg {
      */
     public static final byte RULES = 89;
     public static final byte RULE_INSTANT_TRANSFER = 1;
+    /**
+     * host -> the joiner flying that ship, four times a second (droppable): the host's figures for what the combat
+     * panel shows of it (Extras.Hud: ammo and reload bars, system and cloak charges, recharge, cooldown, stage,
+     * fighters per hangar). Builds without it ignore it.
+     */
+    public static final byte HUD = 90;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

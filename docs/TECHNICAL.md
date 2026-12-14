@@ -263,6 +263,14 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
   command shuttle's destination read from the game's `TransferCommandAI.to` with a method handle, the player put
   there with `setPlayerShipExternal` and the shuttle removed; host for itself, joiners for themselves). Older
   builds ignore it. (87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
+- **`HUD` (90, host → the joiner flying that ship, droppable, 4×/s):** the host's combat panel figures for the
+  ship a joiner flies (`Extras.Hud`, about 30 bytes): per weapon in `getAllWeapons` order its ammo and reload bar;
+  the ship system's and phase cloak's charges, recharge bar, cooldown left and stage; per hangar its wing's
+  fighters and losses; overload time left. `matchPanel` puts what the joiner's panel works out for itself to these
+  where it stays off for longer than a figure on its way explains (reload and recharge bars over 15% apart, cloak
+  charges, cooldown left both cooling down, overload time left), and measures the hangars. Fighters landed on
+  their carrier stay in their wing on the joiner (`keepLandedInWing`) until a fighter joins it or the host's
+  count is smaller. Older builds ignore it; the joiner logs what it put right every 30 s ("combat panel").
 - **Update bytes by part** (`SnapshotCodec.PART_NAMES`, `Encoder.lastParts`, `Decoder.takeParts`): each ship
   field's varint goes to its part (`SHIP_PART`), ids and field masks to "ids and masks", turret angles and shot
   totals to "firing and turrets", missiles whole; the host adds the update it actually sends (`HostSession`, after

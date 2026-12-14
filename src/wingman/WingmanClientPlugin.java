@@ -593,6 +593,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         if (own != null && engine.getPlayerShip() != own.ship) own = null;
         watchAutopilot(own);
         if (!autopilot) { matchSystemReadiness(own, amount); confirmSystemUse(own); }
+        matchPanel(puppets.get(ownId), amount);
         // On autopilot our ship is flown by the host's AI, so show it exactly like any other host-flown ship.
         Puppet handsOn = autopilot ? null : own;
         if (handsOn == null && !autopilot && claimedId >= 0) {
@@ -679,6 +680,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     + fluxSteps.skipped + " comparisons left out by a step); jumps (a teleporting system or a script) "
                     + ownJumps.jumpsHere + " here, " + ownJumps.jumpsThere + " on the host, " + ownJumps.skipped + " comparisons left out around them, "
                     + jumpSnaps + " times put straight to the real one after one");
+            String panel = panelReport();
+            if (panel != null) Dbg.info(WingmanClientPlugin.class, "Wingman combat panel (joiner): " + panel);
             fluxFixes = 0;
             ownJumps.jumpsHere = 0; ownJumps.jumpsThere = 0; ownJumps.skipped = 0; jumpSnaps = 0; fluxSnaps = 0; fluxSteps.skipped = 0;
             if (fastBursts + fastJumps + fastSpins + missileBursts + missileJumps + shotsCaughtUp + localShoves + ownKnocks + ownHostKnocks.taken > 0 || Movers.learnedThisSession() > 0) {
@@ -1654,6 +1657,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             case Msg.CLOCKS:
                 if (cfg != null && cfg.syncStats) shipState.onClocks(p.data);
                 break;
+            case Msg.HUD:
+                try { hud = wingman.net.Extras.decodeHud(p.data); hudAt = clock; } catch (java.io.IOException e) { /* the next one */ }
+                break;
             case Msg.PACE: {
                 float r = Msg.reader(p.data).readFloat();
                 // smoothed over about two seconds: a busy host's pace swings from one half second to the next, and
@@ -1940,8 +1946,13 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     }
                     destroy(pp.ship);
                 } else {
-                    if (pp.fighter) { // landed on its carrier: it leaves its wing as well as the field
-                        try { if (pp.ship.getWing() != null) pp.ship.getWing().removeMember(pp.ship); } catch (Throwable t) { /* gone either way */ }
+                    if (pp.fighter) { // landed on its carrier: off the field, but still one of its wing (as on the host) until it flies again
+                        try {
+                            if (pp.ship.getWing() != null) {
+                                if (cfg != null && cfg.fighterHangars && !wingsBroken) keepLandedInWing(pp.ship);
+                                else pp.ship.getWing().removeMember(pp.ship);
+                            }
+                        } catch (Throwable t) { /* gone either way */ }
                     }
                     engine.removeEntity(pp.ship);
                 }
@@ -3748,6 +3759,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             own.removeMember(fighter);
             fm.removeDeployed(own, false);
             fighter.setWing(group);
+            standInRelieved(group);
             group.addMember(fighter);
         } catch (Throwable t) {
             wingsBroken = true;
@@ -6450,6 +6462,145 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
      * Keep our own ship's system as ready as the real one: the same charges, and not still cooling down here
      * when the host's is ready. Otherwise a press here could do nothing while the real ship could have acted.
      */
+    // ---- the combat panel: what it shows of our ship kept to the host's figures (Msg.HUD) -----------------------
+
+    /** The host's newest figures for our ship's combat panel, and when they came. */
+    private wingman.net.Extras.Hud hud;
+    private float hudAt = -100f;
+    /** How long each figure has been off from the host's (by weapon / system / hangar), for the rules below. */
+    private final Map<Object, Float> panelOffSince = new HashMap<Object, Float>();
+    private int panelReloads, panelCharges, panelRecharges, panelCooldowns, panelOverloads, panelWingOff, panelHudSeen;
+    private float panelWingOffSec;
+    private String panelWingExample;
+
+    /**
+     * Each frame, with the host's figures for the ship we fly (at most a second old): what the game's combat panel
+     * shows that our copy works out for itself is put to the host's, where it differs for longer than a figure on
+     * its way can explain.
+     *  - a weapon's reload bar (ammo weapons that reload), when the counts agree and the bars differ by over 15%;
+     *  - the phase cloak's charges (the ship system's are matchSystemReadiness's), after a round trip + 0.5 s;
+     *  - the system's and cloak's recharge bar, when the charges agree and the bars differ by over 15%;
+     *  - the system's and cloak's cooldown left, when both are cooling down and differ by over 0.3 s + half a round trip;
+     *  - a hangar's fighters: only measured (logged), see keepLandedInWing for what is kept.
+     * Ammo counts themselves come with the damage news (applyDamage), by the hideLatency rules.
+     */
+    private void matchPanel(Puppet own, float amount) {
+        if (own == null || hud == null || hud.ship != own.netId || clock - hudAt > 1f) return;
+        float rt = roundTrip < 0f ? 0.2f : Math.min(1f, roundTrip);
+        float age = clock - hudAt + rt / 2f;
+        try {
+            for (int i = 0; i < own.weapons.length && i < hud.ammo.length; i++) {
+                WeaponAPI w = own.weapons[i];
+                if (w == null || hud.ammo[i] < 0 || !w.usesAmmo() || w.getAmmoTracker() == null) continue;
+                com.fs.starfarer.api.combat.AmmoTrackerAPI at = w.getAmmoTracker();
+                if (at.getAmmoPerSecond() <= 0f || w.getAmmo() != hud.ammo[i] || w.getAmmo() >= w.getMaxAmmo()) { panelOffSince.remove(w); continue; }
+                if (Math.abs(at.getReloadProgress() - hud.reload[i]) > 0.15f) {
+                    if (offFor(w) > rt + 0.3f) { at.setReloadProgress(hud.reload[i]); panelReloads++; panelOffSince.remove(w); }
+                } else panelOffSince.remove(w);
+            }
+            ShipSystemAPI[] systems = { own.ship.getSystem(), own.ship.getPhaseCloak() };
+            for (int k = 0; k < 2; k++) {
+                ShipSystemAPI sys = systems[k];
+                if (sys == null || !hud.sysThere[k]) continue;
+                String key = k == 0 ? "system" : "cloak";
+                // charges (the cloak's; the system's are matched by matchSystemReadiness)
+                if (k == 1 && hud.sysAmmo[k] >= 0 && sys.getMaxAmmo() > 0 && sys.getAmmo() != hud.sysAmmo[k]) {
+                    if (offFor(key + " charges") > Math.max(1f, rt * 1.3f + 0.5f)) { sys.setAmmo(Math.min(hud.sysAmmo[k], sys.getMaxAmmo())); panelCharges++; panelOffSince.remove(key + " charges"); }
+                } else panelOffSince.remove(key + " charges");
+                // recharge bar
+                if (hud.sysAmmo[k] >= 0 && sys.getAmmo() == hud.sysAmmo[k] && sys.getAmmo() < sys.getMaxAmmo() && sys.getAmmoPerSecond() > 0f
+                        && Math.abs(sys.getAmmoReloadProgress() - hud.sysReload[k]) > 0.15f) {
+                    if (offFor(key + " recharge") > rt + 0.3f) { sys.setAmmoReloadProgress(hud.sysReload[k]); panelRecharges++; panelOffSince.remove(key + " recharge"); }
+                } else panelOffSince.remove(key + " recharge");
+                // cooldown left, both cooling down
+                boolean hostCooling = hud.sysState[k] == ShipSystemAPI.SystemState.COOLDOWN.ordinal();
+                float want = Math.max(0f, hud.sysCool[k] - age);
+                if (hostCooling && sys.getState() == ShipSystemAPI.SystemState.COOLDOWN && want > 0.05f
+                        && Math.abs(sys.getCooldownRemaining() - want) > 0.3f + rt / 2f) {
+                    if (offFor(key + " cooldown") > rt + 0.3f) { sys.setCooldownRemaining(want); panelCooldowns++; panelOffSince.remove(key + " cooldown"); }
+                } else panelOffSince.remove(key + " cooldown");
+            }
+            // overload time left: our copy is put into overload with no length of its own (applyFlux: forceOverload),
+            // so its countdown showed nothing like the host's; its length is set so what is left matches
+            com.fs.starfarer.api.combat.FluxTrackerAPI flux = own.ship.getFluxTracker();
+            if (flux != null && flux.isOverloaded() && hud.overloadLeft > 0f) {
+                float want = Math.max(0.05f, hud.overloadLeft - age);
+                if (Math.abs(flux.getOverloadTimeRemaining() - want) > 0.25f + rt / 2f) {
+                    // (remaining = duration - time overloaded so far: start the count afresh at the host's time left)
+                    flux.setOverloadProgress(0f);
+                    flux.setOverloadDuration(want);
+                    panelOverloads++;
+                }
+            }
+            // hangars: fighters in each wing here against the host's
+            List<com.fs.starfarer.api.combat.FighterLaunchBayAPI> bays = own.ship.getLaunchBaysCopy();
+            boolean off = false;
+            for (int i = 0; bays != null && i < bays.size() && i < hud.wingSize.length; i++) {
+                FighterWingAPI wing = bays.get(i).getWing();
+                int here = wing == null ? -1 : wing.getWingMembers().size(), there = hud.wingSize[i];
+                if (there >= 0 && here != there) {
+                    off = true;
+                    if (panelWingExample == null) panelWingExample = "hangar " + (i + 1) + ": " + Math.max(0, here) + " here, " + there + " on the host";
+                    dropStandIns(wing, there);
+                }
+            }
+            if (off) { panelWingOffSec += amount; panelWingOff++; }
+            panelHudSeen++;
+        } catch (Throwable t) { /* the panel works its own figures out */ }
+    }
+
+    private float offFor(Object key) {
+        Float since = panelOffSince.get(key);
+        if (since == null) { panelOffSince.put(key, clock); return 0f; }
+        return clock - since;
+    }
+
+    /** One line for the log every 30 s: what the combat panel needed putting right (null: nothing to say). */
+    private String panelReport() {
+        if (panelHudSeen == 0) return null;
+        String r = "reload bars put to the host's " + panelReloads + " times, cloak charges " + panelCharges + ", recharge bars " + panelRecharges
+                + ", cooldowns " + panelCooldowns + ", overload time left " + panelOverloads + "; hangars' fighter counts differed from the host's for " + Math.round(panelWingOffSec * 10f) / 10f + " s"
+                + (panelWingExample != null ? " (e.g. " + panelWingExample + ")" : "");
+        panelReloads = 0; panelCharges = 0; panelRecharges = 0; panelCooldowns = 0; panelOverloads = 0; panelWingOff = 0; panelWingOffSec = 0f; panelWingExample = null; panelHudSeen = 0;
+        return r;
+    }
+
+    // ---- fighters landed on their carrier: still in their wing until they fly again --------------------------
+
+    /** Fighters that landed on their carrier (taken off the field here), kept in their wing as on the host. */
+    private final Map<FighterWingAPI, List<ShipAPI>> landedInWing = new HashMap<FighterWingAPI, List<ShipAPI>>();
+
+    /**
+     * A fighter the host took off the field (landed to rearm): left in its wing, so the carrier's panel still counts
+     * it, as the host's does. It leaves the wing when a fighter (it, relaunched, or a replacement) joins that wing,
+     * or when the host's figures say the wing is smaller (dropStandIns).
+     */
+    private void keepLandedInWing(ShipAPI fighter) {
+        FighterWingAPI wing = fighter.getWing();
+        if (wing == null) return;
+        List<ShipAPI> list = landedInWing.get(wing);
+        if (list == null) { list = new ArrayList<ShipAPI>(); landedInWing.put(wing, list); }
+        if (!list.contains(fighter)) list.add(fighter);
+        if (landedInWing.size() > 200) landedInWing.clear();
+    }
+
+    /** A fighter joined this wing: one landed stand-in (the oldest) leaves it. */
+    private void standInRelieved(FighterWingAPI wing) {
+        List<ShipAPI> list = wing == null ? null : landedInWing.get(wing);
+        if (list == null || list.isEmpty()) return;
+        ShipAPI old = list.remove(0);
+        try { wing.removeMember(old); } catch (Throwable t) { /* gone either way */ }
+    }
+
+    /** The host's wing is smaller than ours: landed stand-ins leave until it isn't (or none are left). */
+    private void dropStandIns(FighterWingAPI wing, int hostSize) {
+        List<ShipAPI> list = wing == null ? null : landedInWing.get(wing);
+        while (list != null && !list.isEmpty() && wing.getWingMembers().size() > hostSize) {
+            ShipAPI old = list.remove(0);
+            try { wing.removeMember(old); } catch (Throwable t) { break; }
+        }
+    }
+
     private void matchSystemReadiness(Puppet own, float amount) {
         if (own == null || own.target == null) return;
         try {

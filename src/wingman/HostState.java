@@ -89,6 +89,15 @@ final class HostState {
                 Global.getLogger(HostState.class).error("Wingman: sending ships' bodies failed; they are not copied for this battle", t);
             }
         }
+        if (!hudBroken && now - lastHud >= HUD_MS) {
+            lastHud = now;
+            try {
+                sendHud(session, byId);
+            } catch (Throwable t) {
+                hudBroken = true;
+                Global.getLogger(HostState.class).error("Wingman: sending combat panel figures failed; they are not copied for this battle", t);
+            }
+        }
         if (cfg.syncStats && !clocksBroken && now - lastClock >= CLOCK_MS) {
             lastClock = now;
             try {
@@ -226,6 +235,58 @@ final class HostState {
      * in mid-battle saw full peak performance) and its bays' replacement rates (a joiner's bays build nothing, so
      * the rate there never fell).
      */
+    private static final long HUD_MS = 250L;
+    private long lastHud;
+    private boolean hudBroken;
+
+    /**
+     * Four times a second, to each player flying a ship, what the combat panel shows of it as the host has it
+     * (Msg.HUD). Sent on the droppable road: a lost one is followed by the next.
+     */
+    private void sendHud(HostSession session, Map<Integer, ShipAPI> byId) {
+        for (HostSession.Player p : session.getPlayers()) {
+            if (p.needsSync || p.shipNetId < 0) continue;
+            ShipAPI s = byId.get(p.shipNetId);
+            if (s == null || !s.isAlive() || s.isHulk()) continue;
+            p.conn.sendDroppable(Msg.HUD, Extras.encodeHud(hud(p.shipNetId, s)));
+        }
+    }
+
+    static Extras.Hud hud(int id, ShipAPI s) {
+        Extras.Hud h = new Extras.Hud();
+        h.ship = id;
+        List<com.fs.starfarer.api.combat.WeaponAPI> weapons = s.getAllWeapons();
+        int n = Math.min(64, weapons.size());
+        h.ammo = new int[n];
+        h.reload = new float[n];
+        for (int i = 0; i < n; i++) {
+            com.fs.starfarer.api.combat.WeaponAPI w = weapons.get(i);
+            h.ammo[i] = w.usesAmmo() ? Math.max(0, w.getAmmo()) : -1;
+            try { if (w.usesAmmo() && w.getAmmoTracker() != null) h.reload[i] = w.getAmmoTracker().getReloadProgress(); } catch (Throwable t) { /* 0 */ }
+        }
+        com.fs.starfarer.api.combat.ShipSystemAPI[] systems = { s.getSystem(), s.getPhaseCloak() };
+        for (int k = 0; k < 2; k++) {
+            com.fs.starfarer.api.combat.ShipSystemAPI sys = systems[k];
+            if (sys == null) continue;
+            h.sysThere[k] = true;
+            h.sysAmmo[k] = sys.getMaxAmmo() > 0 && sys.getMaxAmmo() < 100000 ? sys.getAmmo() : -1;
+            try { h.sysReload[k] = sys.getAmmoReloadProgress(); } catch (Throwable t) { /* 0 */ }
+            h.sysCool[k] = sys.getCooldownRemaining();
+            h.sysState[k] = sys.getState() == null ? 0 : sys.getState().ordinal();
+        }
+        List<com.fs.starfarer.api.combat.FighterLaunchBayAPI> bays = s.getLaunchBaysCopy();
+        int b = bays == null ? 0 : Math.min(40, bays.size());
+        h.wingSize = new int[b];
+        h.lost = new int[b];
+        for (int i = 0; i < b; i++) {
+            com.fs.starfarer.api.combat.FighterWingAPI wing = bays.get(i).getWing();
+            h.wingSize[i] = wing == null ? -1 : wing.getWingMembers().size();
+            h.lost[i] = bays.get(i).getNumLost();
+        }
+        try { if (s.getFluxTracker().isOverloaded()) h.overloadLeft = s.getFluxTracker().getOverloadTimeRemaining(); } catch (Throwable t) { /* 0 */ }
+        return h;
+    }
+
     private void sendClocks(HostSession session, Map<Integer, ShipAPI> byId) {
         List<Extras.Clock> out = new ArrayList<Extras.Clock>();
         for (Map.Entry<Integer, ShipAPI> e : byId.entrySet()) {

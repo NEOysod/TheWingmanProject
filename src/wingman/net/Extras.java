@@ -496,6 +496,88 @@ public final class Extras {
         public float[] bayRates = new float[0];
     }
 
+    /**
+     * The host's own figures for what the combat panel shows of the ship a player flies (Msg.HUD): each weapon's
+     * ammo and reload bar, the ship system's and phase cloak's charges, recharge bar, cooldown left and stage, and
+     * each hangar's fighters in its wing. A joiner's copy works these out itself; this keeps its panel honest.
+     */
+    public static final class Hud {
+        public int ship;
+        /** Per weapon (getAllWeapons order, at most 64): ammo (-1: none used), reload bar 0..1. */
+        public int[] ammo = new int[0];
+        public float[] reload = new float[0];
+        /** [0] ship system, [1] phase cloak: whether there is one, charges (-1: none used), recharge bar, cooldown left, stage. */
+        public boolean[] sysThere = new boolean[2];
+        public int[] sysAmmo = { -1, -1 };
+        public float[] sysReload = new float[2], sysCool = new float[2];
+        public int[] sysState = new int[2];
+        /** Per hangar (getLaunchBaysCopy order, at most 40): fighters in its wing (-1: no wing), lost so far. */
+        public int[] wingSize = new int[0], lost = new int[0];
+        /** Seconds of overload left (0: not overloaded). */
+        public float overloadLeft;
+    }
+
+    public static byte[] encodeHud(Hud h) {
+        Msg.W w = new Msg.W();
+        try {
+            w.out.writeVarInt(h.ship);
+            int n = Math.min(64, h.ammo.length);
+            w.out.writeByte(n);
+            for (int i = 0; i < n; i++) {
+                w.out.writeVarInt(h.ammo[i] + 1);
+                if (h.ammo[i] >= 0) w.out.writeByte(Math.round(Math.max(0f, Math.min(1f, h.reload[i])) * 255f));
+            }
+            for (int k = 0; k < 2; k++) {
+                w.out.writeByte(h.sysThere[k] ? 1 : 0);
+                if (!h.sysThere[k]) continue;
+                w.out.writeVarInt(h.sysAmmo[k] + 1);
+                w.out.writeByte(Math.round(Math.max(0f, Math.min(1f, h.sysReload[k])) * 255f));
+                w.out.writeVarInt(Math.round(Math.max(0f, Math.min(100000f, h.sysCool[k])) * 100f));
+                w.out.writeByte(h.sysState[k]);
+            }
+            int b = Math.min(40, h.wingSize.length);
+            w.out.writeByte(b);
+            for (int i = 0; i < b; i++) { w.out.writeVarInt(h.wingSize[i] + 1); w.out.writeVarInt(Math.max(0, h.lost[i])); }
+            w.out.writeVarInt(Math.round(Math.max(0f, Math.min(1000f, h.overloadLeft)) * 100f));
+        } catch (IOException e) { throw new IllegalStateException(e); }
+        return w.done();
+    }
+
+    public static Hud decodeHud(byte[] data) throws IOException {
+        In in = Msg.reader(data);
+        Hud h = new Hud();
+        h.ship = in.readVarInt();
+        int n = in.readByte() & 0xFF;
+        if (n > 64) throw new IOException("too many weapons");
+        h.ammo = new int[n];
+        h.reload = new float[n];
+        for (int i = 0; i < n; i++) {
+            h.ammo[i] = in.readVarInt() - 1;
+            if (h.ammo[i] < -1 || h.ammo[i] > 1000000) throw new IOException("bad ammo");
+            if (h.ammo[i] >= 0) h.reload[i] = (in.readByte() & 0xFF) / 255f;
+        }
+        for (int k = 0; k < 2; k++) {
+            h.sysThere[k] = in.readByte() != 0;
+            if (!h.sysThere[k]) continue;
+            h.sysAmmo[k] = in.readVarInt() - 1;
+            if (h.sysAmmo[k] < -1 || h.sysAmmo[k] > 100000) throw new IOException("bad charges");
+            h.sysReload[k] = (in.readByte() & 0xFF) / 255f;
+            h.sysCool[k] = in.readVarInt() / 100f;
+            h.sysState[k] = in.readByte() & 0xFF;
+        }
+        int b = in.readByte() & 0xFF;
+        if (b > 40) throw new IOException("too many bays");
+        h.wingSize = new int[b];
+        h.lost = new int[b];
+        for (int i = 0; i < b; i++) {
+            h.wingSize[i] = in.readVarInt() - 1;
+            h.lost[i] = in.readVarInt();
+            if (h.wingSize[i] < -1 || h.wingSize[i] > 1000) throw new IOException("bad wing");
+        }
+        if (in.remaining() > 0) h.overloadLeft = in.readVarInt() / 100f;
+        return h;
+    }
+
     public static byte[] encodeClocks(List<Clock> list) {
         Msg.W w = new Msg.W();
         try {

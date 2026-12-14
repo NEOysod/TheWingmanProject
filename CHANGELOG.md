@@ -4,6 +4,21 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Combat panel figures follow the host.** What the panel in the corner shows for the ship you fly as a joiner
+  was worked out by your own game, and drifted from what was really going on: the host now sends its figures for
+  your ship four times a second (about 30 bytes, droppable) and your panel is put to them where it stays off.
+  - **Weapon reload bars** (missiles and other ammo weapons that reload): set to the host's when the counts agree
+    and the bars are over 15% apart. Ammo counts already came from the host.
+  - **Ship system and phase cloak:** the cloak's charges, the recharge bar of either, and the cooldown left
+    (both cooling down and over 0.3 s plus half a round trip apart). The system's charges were already matched.
+  - **Overload time left:** an overload the host starts was copied with no length, so its countdown showed
+    nothing like the host's; now it shows the host's time left.
+  - **Carrier wings:** a fighter landing to rearm was taken out of its wing here while the host still counts it,
+    so the panel showed too few fighters until the next launch. It now stays in its wing until it, or a
+    replacement, flies again, or the host's count says it's gone.
+  - Every 30 s the joiner's log says what was put right ("Wingman combat panel (joiner)"), and how long hangar
+    counts differed from the host's, with an example.
+  Older hosts don't send it; your panel works as before.
 - **Instant ship transfer** (host setting, Hosting and joining page, off by default). On: Transfer Command takes
   every player, host and joiners, straight into the chosen ship, without flying there in the command shuttle. The
   game still launches its shuttle (the CR cost and which ships may be chosen stay the game's); the frame after, the
