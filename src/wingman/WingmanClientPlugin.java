@@ -113,7 +113,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         final wingman.net.Motion.Watch motion = new wingman.net.Motion.Watch(); // its bursts and jumps, as the host's figures show them
         float realVx, realVy, realAt = -1f; // its speed in the last update that actually spoke of it, and the host's time then
         float sysStartedAt = -100f; // when the host's system on it last started (a burst or jump soon after is put down to it)
-        int sysUses, sysUseCounted = -1, sysBurstCounted = -1, sysJumpCounted = -1; // its system's uses seen; the last one not to be judged by, or already credited
+        int sysUses, sysUseCounted = -1, sysBurstCounted = -1, sysJumpCounted = -1, sysJumpPending = -1, sysFastUse = -1; // its system's uses seen; the last one not to be judged by, or already credited
         float shieldRate;           // how fast the host's shield on it was turning (degrees/s, from its last two updates)
         float anglesAt = -100f;     // the host time of the turret angles held
         float anglesClock = -100f;  // our battle time when they arrived (they were true then, the link's delay taken out)
@@ -690,7 +690,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                         + Movers.learnedThisSession() + " ship systems learned this session to move their ship (see wingman_movers.txt); "
                         + shotsCaughtUp + " shots of others' guns caught up with the host's (by " + Math.round(1000f * wingman.net.ShotLead.lead(lastLate, updateGap)) + " ms now); "
                         + localShoves + " pushes of copies by this game's own collisions taken back; our ship knocked here " + ownKnocks + " times, its speed put to the host's after a knock there " + ownHostKnocks.taken + " times"
-                        + (retreatsMirrored > 0 ? "; " + retreatsMirrored + " copies set retreating as on the host (let off the map's edge)" : ""));
+                        + (retreatsMirrored > 0 ? "; " + retreatsMirrored + " copies set retreating as on the host (let off the map's edge)" : "")
+                        + (jumpsTakenForBursts > 0 ? "; " + jumpsTakenForBursts + " jumps during a system's use not taken for teleports (the ship was seen dashing in the same use)" : ""));
+                jumpsTakenForBursts = 0;
                 fastBursts = 0; fastJumps = 0; fastSpins = 0; missileBursts = 0; missileJumps = 0; shotsCaughtUp = 0; localShoves = 0; ownKnocks = 0; ownHostKnocks.taken = 0;
             }
             if (lateN > 0) Dbg.info(WingmanClientPlugin.class, "Wingman timing: updates arrived on average " + Math.round(1000f * lateSum / lateN)
@@ -947,6 +949,19 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     }
 
     /** The ship's top speed by its own means (as modified, with the zero-flux boost); very high if it can't be read. */
+    /** Going over twice its hull's top speed before any bonus (and its zero-flux boost, and 50 more): a dash. */
+    private static boolean dashing(ShipAPI s, float vx, float vy) {
+        try {
+            MutableShipStatsAPI m = s.getMutableStats();
+            float base = m.getMaxSpeed().getBaseValue();
+            if (base <= 0f) return false;
+            float top = base * 2f + Math.max(0f, m.getZeroFluxSpeedBoost().getModifiedValue()) + 50f;
+            return vx * vx + vy * vy > top * top;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static float normalTop(ShipAPI s) {
         try {
             // Its own engines' top speed, as if they all worked (a ship drifting after a flameout is no burst), with
@@ -1128,16 +1143,31 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     pp.motion.jump(now);
                     fastJumps++;
                     // Learned from only when the update before spoke of the ship too, and came just before.
+                    // Not credited yet: held until this use's window ends (see below), in case it was a burst too fast
+                    // for the updates on either side of it to show (UAF's Dimensional Drift: speed x49 for a moment,
+                    // then set back to top speed, so the two updates around it both read "normal speed").
                     if (byItsSystem && !pp.module && !was.carried && dt <= wingman.net.Motion.LEARN_GAP && pp.sysJumpCounted != pp.sysUses) {
                         pp.sysJumpCounted = pp.sysUses;
-                        Movers.sawJump(pp.ship.getSystem());
+                        pp.sysJumpPending = pp.sysUses;
                     }
                 }
+            }
+            // Flying at well over its hull's unboosted top speed during the use: a dash. (Motion.burst measures against
+            // the top speed as it is now, which a speed system's own multiplier is part of, copied from the host.)
+            if (news && !pp.module && (running || ranBefore) && now - pp.sysStartedAt < 1.5f && dashing(pp.ship, st.vx, st.vy)) pp.sysFastUse = pp.sysUses;
+            // A jump seen in a use is put down to the system once that use's window is over, and only if the ship was
+            // never seen at a burst's speed in it: a ship that flies its way there fast is not a teleporter. (Taken
+            // for one, its system was no longer run on copies, and none of what its script draws showed.)
+            if (pp.sysJumpPending >= 0 && (pp.sysJumpPending != pp.sysUses || now - pp.sysStartedAt >= 1.5f)) {
+                if (pp.sysFastUse != pp.sysJumpPending) Movers.sawJump(pp.ship.getSystem());
+                else jumpsTakenForBursts++;
+                pp.sysJumpPending = -1;
             }
             if (news && hostTime > pp.realAt) { pp.realVx = st.vx; pp.realVy = st.vy; pp.realAt = hostTime; }
             if (news && !pp.module && wingman.net.Motion.burst(st.vx, st.vy, st.ax, st.ay, normalTop(pp.ship), engineAcc(pp.ship))) {
                 if (!pp.motion.surging(now)) fastBursts++;
                 pp.motion.burst(now);
+                if ((running || ranBefore) && now - pp.sysStartedAt < 1.5f) pp.sysFastUse = pp.sysUses;
                 if (byItsSystem && pp.sysBurstCounted != pp.sysUses) { pp.sysBurstCounted = pp.sysUses; Movers.sawBurst(pp.ship.getSystem()); }
             }
             if (news && !pp.module && wingman.net.Motion.spin(st.angVel, st.angAcc, maxTurn(pp.ship), turnAcc(pp.ship))) {
@@ -1156,7 +1186,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         } catch (Throwable th) { /* this ship is moved as before */ }
     }
 
-    private int fighterBounces;
+    private int fighterBounces, jumpsTakenForBursts;
     /** The host's rule: Transfer Command takes us into the ship at once (see InstantTransfer, Msg.RULES). */
     private boolean instantTransfer;
 

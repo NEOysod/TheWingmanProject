@@ -36,7 +36,14 @@ final class Movers {
      * Plasma Burn as teleports: their copies then glowed with the teleport shimmer and snapped about. A jump in an
      * older file is read as a burst (held close, its system still run), and learned again if it really is one.
      */
-    private static final String VERSION = "(v3)";
+    private static final String VERSION = "(v4)";
+    /**
+     * (v3) files learned a fast dash as a jump when the updates on either side of it showed normal speed (UAF's
+     * Dimensional Drift). Since (v4) a jump in a use where the ship was also seen at a burst's speed isn't counted.
+     * A (v3) file's jumps are read as bursts (the system is run on copies again, held close), and learned again if
+     * they really are jumps; its bursts are kept.
+     */
+    private static final String OLDER = "(v3)";
     /**
      * A system is learned as a mover once its ship was seen to burst on at least BURST_USES of the uses watched,
      * and on two thirds of them; to jump on at least JUMP_USES, and on half. One burst or jump per use counts.
@@ -171,12 +178,12 @@ final class Movers {
             if (Global.getSettings().fileExistsInCommon(FILE)) {
                 String text = Global.getSettings().readTextFileFromCommon(FILE);
                 // Written by an older build (no VERSION mark): learned too eagerly, so forgotten (learned again).
-                boolean trusted = text != null && text.contains(VERSION);
-                if (text != null && trusted) for (String line : text.split("\n")) {
+                boolean trusted = text != null && text.contains(VERSION), older = !trusted && text != null && text.contains(OLDER);
+                if (text != null && (trusted || older)) for (String line : text.split("\n")) {
                     int eq = line.indexOf('=');
                     if (eq <= 0 || eq > 200) continue;
                     String v = line.substring(eq + 1).trim();
-                    int k = "jump".equals(v) ? JUMP : "burst".equals(v) ? BURST : -1;
+                    int k = "jump".equals(v) ? (older ? BURST : JUMP) : "burst".equals(v) ? BURST : -1;
                     if (k > 0) learned.put(line.substring(0, eq).trim(), k);
                 }
             }

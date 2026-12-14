@@ -4,6 +4,14 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Super Nakiha's Dimensional Drift shows on joiners again** (and any other very fast dash). Its speed spikes to
+  many times top speed and is set back at once, so the host's updates on either side of it could both show normal
+  speed with the ship far ahead: Wingman learned it as a teleporter, and a teleporter isn't run on copies of others'
+  ships, so the Drift's ghosts, fade and afterimages never showed for AI ships or other players. A jump during a
+  system's use now counts towards "teleporter" only if the ship wasn't also seen dashing (over twice its hull's
+  top speed) in that use. A system learned as a teleporter by an earlier build is read as a dash and learned
+  again (no need to delete saves/common/wingman_movers.txt). The 30 s "fast movement" line says how many jumps
+  were let go this way.
 - **Combat panel figures follow the host.** What the panel in the corner shows for the ship you fly as a joiner
   was worked out by your own game, and drifted from what was really going on: the host now sends its figures for
   your ship four times a second (about 30 bytes, droppable) and your panel is put to them where it stays off.
