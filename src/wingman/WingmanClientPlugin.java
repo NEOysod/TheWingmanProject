@@ -584,6 +584,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         takeRememberedShip();
         reboard();
         if (instantTransfer) InstantTransfer.step(engine); // before the shuttle is seen as our ship (see watchPlayerShip)
+        allowAutomated();
         watchPlayerShip(conn);
         sendSubsystems(conn);
         reportReady(conn);
@@ -1189,6 +1190,9 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
     private int fighterBounces, jumpsTakenForBursts;
     /** The host's rule: Transfer Command takes us into the ship at once (see InstantTransfer, Msg.RULES). */
     private boolean instantTransfer;
+    /** The host lets joiners fly automated ships (RULES flag 2): our copies of them are made valid Transfer Command targets. */
+    private boolean automatedShips;
+    private float automatedCheckAt;
 
     private void watchPlayerShip(Conn conn) {
         ShipAPI ps = engine.getPlayerShip();
@@ -1540,6 +1544,10 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 boolean was = instantTransfer;
                 instantTransfer = (f & Msg.RULE_INSTANT_TRANSFER) != 0;
                 if (instantTransfer && !was) Ui.say(engine, "Co-op: the host has instant ship transfer on: Transfer Command takes you straight there.");
+                boolean wasAuto = automatedShips;
+                automatedShips = (f & Msg.RULE_AUTOMATED_SHIPS) != 0;
+                if (automatedShips != wasAuto) automatedCheckAt = 0f; // put the copies right at once
+                if (automatedShips && !wasAuto) Ui.say(engine, "Co-op: the host lets you fly automated ships.");
                 break;
             }
             case Msg.REJECT:
@@ -6629,6 +6637,25 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             ShipAPI old = list.remove(0);
             try { wing.removeMember(old); } catch (Throwable t) { break; }
         }
+    }
+
+    /**
+     * The game's Automated hullmod marks an automated ship as no Transfer Command target, so our own game refused it
+     * before the host was asked. While the host allows them (automatedShips), our copies of automated ships are made
+     * valid targets; when it stops, they are marked again. Once a second, and at once when the rule changes; only
+     * automated ships are touched (a mod may mark others for its own reasons). The host still decides (refusal).
+     */
+    private void allowAutomated() {
+        if (clock < automatedCheckAt || engine == null) return;
+        automatedCheckAt = clock + 1f;
+        try {
+            for (ShipAPI s : engine.getShips()) {
+                if (s == null || s.isFighter() || s.isStation() || s.isStationModule() || !s.isAlive()) continue;
+                boolean auto;
+                try { auto = com.fs.starfarer.api.util.Misc.isAutomated(s); } catch (Throwable t) { continue; }
+                if (auto) s.setInvalidTransferCommandTarget(!automatedShips);
+            }
+        } catch (Throwable t) { /* stays as the game set it */ }
     }
 
     private void matchSystemReadiness(Puppet own, float amount) {

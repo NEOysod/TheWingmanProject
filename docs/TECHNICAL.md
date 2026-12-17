@@ -261,7 +261,9 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
 - **`RULES` (89, host → joiner):** byte flags for rules a joiner's own game follows; sent with each battle's
   sync and again when one changes (`sendRulesIfChanged`). Bit 1: instant ship transfer (`InstantTransfer`: the
   command shuttle's destination read from the game's `TransferCommandAI.to` with a method handle, the player put
-  there with `setPlayerShipExternal` and the shuttle removed; host for itself, joiners for themselves). Older
+  there with `setPlayerShipExternal` and the shuttle removed; host for itself, joiners for themselves). Bit 2:
+  joiners may fly automated ships (`automatedShips`: the joiner clears `setInvalidTransferCommandTarget`, which the
+  game's Automated hullmod sets, on its copies of automated ships once a second; the host skips its refusal). Older
   builds ignore it. (87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
 - **`HUD` (90, host → the joiner flying that ship, droppable, 4×/s):** the host's combat panel figures for the
   ship a joiner flies (`Extras.Hud`, about 30 bytes): per weapon in `getAllWeapons` order its ammo and reload bar;

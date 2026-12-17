@@ -4,6 +4,10 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **New host setting: Friends can fly automated ships** (Settings, first page; `automatedShips`, off by default).
+  On, friends can take automated ships with Transfer Command or pick them in the lobby; the host still can't, as in
+  single player. The game itself marks automated ships as no Transfer Command target, so joiners' copies of them are
+  made valid targets while the host allows it (RULES flag 2). Joiners on an older build still can't pick them.
 - **Super Nakiha's Dimensional Drift shows on joiners again** (and any other very fast dash). Its speed spikes to
   many times top speed and is set back at once, so the host's updates on either side of it could both show normal
   speed with the ship far ahead: Wingman learned it as a teleporter, and a teleporter isn't run on copies of others'

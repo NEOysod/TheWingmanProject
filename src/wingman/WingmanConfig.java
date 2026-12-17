@@ -74,6 +74,8 @@ public final class WingmanConfig {
     public boolean readyCheck = true;
     /** Host: Transfer Command takes every player into the chosen ship at once, without the shuttle (see InstantTransfer). */
     public boolean instantTransfer = false;
+    /** Host: joiners may fly automated ships (no crew; the game itself refuses them as Transfer Command targets). */
+    public boolean automatedShips = false;
     /** "content": refuse joiners whose non-utility mods differ; "all": every mod must match; "off": no check. */
     public String modCheck = "content";
     /** Write the detailed diagnostic lines to starsector.log (for bug reports). */
@@ -187,6 +189,7 @@ public final class WingmanConfig {
             c.snapshotRate = j.optInt("snapshotRate", c.snapshotRate);
             c.readyCheck = j.optBoolean("readyCheck", c.readyCheck);
             c.instantTransfer = j.optBoolean("instantTransfer", c.instantTransfer);
+            c.automatedShips = j.optBoolean("automatedShips", c.automatedShips);
             c.modCheck = j.optString("modCheck", c.modCheck).trim().toLowerCase();
             c.debugLog = j.optBoolean("debugLog", c.debugLog);
             c.recordTimeline = j.optBoolean("recordTimeline", c.recordTimeline);
@@ -284,6 +287,7 @@ public final class WingmanConfig {
         if ("syncTolerance".equals(key)) return trim(syncTolerance);
         if ("readyCheck".equals(key)) return String.valueOf(readyCheck);
         if ("instantTransfer".equals(key)) return String.valueOf(instantTransfer);
+        if ("automatedShips".equals(key)) return String.valueOf(automatedShips);
         if ("modCheck".equals(key)) return modCheck;
         if ("debugLog".equals(key)) return String.valueOf(debugLog);
         if ("recordTimeline".equals(key)) return String.valueOf(recordTimeline);
@@ -355,6 +359,7 @@ public final class WingmanConfig {
             else if ("syncTolerance".equals(key)) syncTolerance = Float.parseFloat(value);
             else if ("readyCheck".equals(key)) readyCheck = yes(value);
             else if ("instantTransfer".equals(key)) instantTransfer = yes(value);
+            else if ("automatedShips".equals(key)) automatedShips = yes(value);
             else if ("modCheck".equals(key)) modCheck = value.toLowerCase();
             else if ("debugLog".equals(key)) debugLog = yes(value);
             else if ("recordTimeline".equals(key)) recordTimeline = yes(value);

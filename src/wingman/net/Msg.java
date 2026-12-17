@@ -138,11 +138,13 @@ public final class Msg {
     public static volatile String ownBuild = "";
     /**
      * host -> joiner: the host's rules a joiner's own game must follow, at the start of a battle and when one changes:
-     * byte flags (1: instant ship transfer, see InstantTransfer). Builds without it ignore it (and keep the shuttle).
+     * byte flags (1: instant ship transfer, see InstantTransfer; 2: joiners may fly automated ships). Builds without it
+     * ignore it (and keep the shuttle, and automated ships stay refused there).
      * (89: 87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
      */
     public static final byte RULES = 89;
     public static final byte RULE_INSTANT_TRANSFER = 1;
+    public static final byte RULE_AUTOMATED_SHIPS = 2;
     /**
      * host -> the joiner flying that ship, four times a second (droppable): the host's figures for what the combat
      * panel shows of it (Extras.Hud: ammo and reload bars, system and cloak charges, recharge, cooldown, stage,

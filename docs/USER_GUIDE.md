@@ -321,6 +321,7 @@ You do not need to change anything to play. The defaults aim for the smoothest p
 | Largest ship a joiner may fly | CAPITAL_SHIP | CAPITAL_SHIP means no limit. |
 | Ready check before a battle | on | Hold the battle while everyone chooses a ship, then until everyone is ready. |
 | Instant ship transfer | off | Transfer Command takes every player (host and friends) straight into the chosen ship, without the command shuttle. |
+| Friends can fly automated ships | off | Friends can take automated ships (no crew, such as Remnant hulls) with Transfer Command or in the lobby. The host still can't, as in single player. |
 | Friends can connect on the campaign map | on | Friends connect as soon as you load a save, see your fleet and pick their ships. Off: only once a battle starts. |
 | Mod list check | content | content: mods must match except utility mods. all: every mod. off: no check. |
 | Port | 24816 | Must be the same for everyone. |

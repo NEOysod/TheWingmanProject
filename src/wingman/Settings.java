@@ -54,6 +54,8 @@ final class Settings {
                 "On: the battle is held paused while everyone chooses a ship, then until everyone has pressed ready."));
         ITEMS.add(new Item(0, "instantTransfer", "Instant ship transfer", HOST, true, YES_NO,
                 "On: Transfer Command takes every player (you and your friends) into the chosen ship at once, without the command shuttle. Off: the shuttle flies there, as in single player."));
+        ITEMS.add(new Item(0, "automatedShips", "Friends can fly automated ships", HOST, true, YES_NO,
+                "On: friends can take automated ships (no crew, like Remnant hulls) with Transfer Command or in the lobby. You still can't, as in single player. Off: automated ships fight under the AI only."));
         ITEMS.add(new Item(0, "campaignLobby", "Friends can connect on the campaign map", HOST, false, YES_NO,
                 "On: as soon as a save is loaded, friends can connect, see your fleet and pick their ships before the battle. Off: only once a battle starts."));
         ITEMS.add(new Item(0, "friendRefit", "Friends can refit their ships", HOST, true, YES_NO,

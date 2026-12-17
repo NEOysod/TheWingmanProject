@@ -497,7 +497,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private int rulesSent = -1;
 
     private byte[] rules() {
-        int f = cfg.instantTransfer ? Msg.RULE_INSTANT_TRANSFER : 0;
+        int f = (cfg.instantTransfer ? Msg.RULE_INSTANT_TRANSFER : 0) | (cfg.automatedShips ? Msg.RULE_AUTOMATED_SHIPS : 0);
         return new byte[] { (byte) f };
     }
 
@@ -2772,7 +2772,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         if (s == hostShip) return "That is the host's ship.";
         if (s.isAlly()) return "That is an allied ship: its own fleet commands it.";
         if (s.isStation()) return "A station can't be flown.";
-        try { if (com.fs.starfarer.api.util.Misc.isAutomated(s)) return "An automated ship can't be flown: it has no crew to take the helm."; } catch (Throwable t) { /* not known: allowed */ }
+        if (!cfg.automatedShips) {
+            try { if (com.fs.starfarer.api.util.Misc.isAutomated(s)) return "An automated ship can't be flown: it has no crew to take the helm (the host can allow it in the settings)."; } catch (Throwable t) { /* not known: allowed */ }
+        }
         if (tooBig(s)) return "The host only lets joiners fly ships up to " + cfg.maxShipSize.toLowerCase().replace('_', ' ') + " size.";
         HostSession.Player other = pilotOf(s);
         if (other != null && other != p) return other.name + " is already flying that ship.";
