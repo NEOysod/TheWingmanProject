@@ -22,7 +22,7 @@ import com.fs.starfarer.api.combat.ShipAPI;
  * Rafflesya Control and Isenoria Manual Override. Here each host wing is put in the right hangar: the wing is
  * told its carrier and bay (public API), and the bay is pointed at the wing's deployed-member record, which is
  * what bay.getWing() reads. That record is a private field of the game's bay class
- * (com.fs.starfarer.combat.entities.ship.A.C, the one field of type CombatFleetManager$O0), set through
+ * (com.fs.starfarer.combat.entities.ship.oOOO.C in RC10, the one field of type CombatFleetManager$O0), set through
  * java.lang.invoke, which the script sandbox allows. Nothing else about the bay changes; its own launches stay
  * held back as before. If the field can't be reached, carriers look as they did, with one log line.
  */
@@ -31,7 +31,7 @@ final class BayLink {
 
     /** The bay class's field holding its wing's deployed-member record (an obfuscated name: O-grave, o-circumflex twice, o00).
      * Written as escapes: the build reads sources as cp1252, which turned the plain letters into other ones. */
-    private static final String FIELD = "\u00f50\u00f5o00"; // (0.98.5a; found by its type if the name differs)
+    private static final String FIELD = "OO\u00f5o00"; // (0.98.5a-RC10; RC9's "\u00f50\u00f5o00" and others are found by type)
     private static boolean broken;
     private static MethodHandle setter;
     private static int linked;

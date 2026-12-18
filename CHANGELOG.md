@@ -4,6 +4,14 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Starsector 0.98.5a-RC10.** Built against RC10, with its renamed internals found and added (RC9's are kept as
+  fallbacks): carriers' bays (no false "being built" sparks, host wings in the right hangar), the title-screen join
+  and its high score, objectives, the teleporter system class, and the battle message feed. RC10's trade screen
+  interface is now a whole UI panel, which the refit's stand-in screen implements. Host and joiners must all be
+  on RC10 with this build.
+- **One odd planet no longer stops a join.** A planet with a NaN or runaway value (from a mod) made joiners refuse
+  the whole battle description, which also switched off the title-screen Co-op button ("planet with impossible
+  values"). The host now sends such values as 0 (angles wrapped), and a joiner leaves out just that planet.
 - **New host setting: Friends can fly automated ships** (Settings, first page; `automatedShips`, off by default).
   On, friends can take automated ships with Transfer Command or pick them in the lobby; the host still can't, as in
   single player. The game itself marks automated ships as no Transfer Command target, so joiners' copies of them are

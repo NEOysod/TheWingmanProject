@@ -163,7 +163,8 @@ final class Movers {
         if (teleporterClass != null) return teleporterClass;
         String v = Mods.gameVersion();
         String c;
-        if (v.contains("RC9")) c = "com.fs.starfarer.combat.systems.J";
+        if (v.contains("RC10")) c = "com.fs.starfarer.combat.systems.H";
+        else if (v.contains("RC9")) c = "com.fs.starfarer.combat.systems.J";
         else if (v.contains("RC8")) { StringBuilder n = new StringBuilder("com.fs.starfarer.combat.systems.O0o"); for (int i = 0; i < 253; i++) n.append('O'); c = n.toString(); }
         else if (v.contains("RC7")) c = "com.fs.starfarer.combat.systems.I";
         else if (v.contains("RC6")) c = "com.fs.starfarer.combat.systems.int";

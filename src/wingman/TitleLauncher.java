@@ -28,15 +28,22 @@ final class TitleLauncher {
 
     /**
      * A mission's spec (its id, its script), a mission prepared from one, the spec store's list of them and the
-     * spec's id: scrambled names, by game build, newest first: 0.98.5a-RC9, RC8, RC7, RC6, RC5. The first set whose
+     * spec's id: scrambled names, by game build, newest first: 0.98.5a-RC10, RC9, RC8, RC7, RC6, RC5. The first set whose
      * classes and methods are all there is used.
      */
     private static final String[][] MISSION_NAMES = {
+        { "com.fs.starfarer.title.C.N", "com.fs.starfarer.title.C.for", "new", "\u00d500000" },
         { "com.fs.starfarer.title.Object.N", "com.fs.starfarer.title.Object.for", "\u00d200000", "\u00d500000" },
         { "com.fs.starfarer.title.C.while", "com.fs.starfarer.title.C.for", "\u00d200000", "class" },
         { "com.fs.starfarer.title.C.Oo0" + repeat('O', 253), "com.fs.starfarer.title.C.K", "\u00d200000", "\u00d500000" },
         { "com.fs.starfarer.title.ooOO.Oo0O", "com.fs.starfarer.title.ooOO.o0oO", "new", "\u00d500000" },
         { "com.fs.starfarer.title.Object.N", "com.fs.starfarer.title.Object.K", "new", "\u00d500000" },
+    };
+
+    /** The high-score store: its holder class, the holder's static getter, the store's class; by game build, newest first: RC10, RC9. */
+    private static final String[][] SCORE_NAMES = {
+        { "com.fs.starfarer.title.C.super.ooOO", "o00000", "com.fs.starfarer.title.C.super.o" + repeat('O', 255) },
+        { "com.fs.starfarer.title.Object.A.Object", "super", "com.fs.starfarer.title.Object.A.A" },
     };
 
     private static String repeat(char c, int n) { StringBuilder sb = new StringBuilder(n); for (int i = 0; i < n; i++) sb.append(c); return sb.toString(); }
@@ -65,10 +72,21 @@ final class TitleLauncher {
     private static void noHighScore(String missionId) {
         try {
             ClassLoader cl = TitleScreenState.class.getClassLoader();
-            Class<?> holder = Class.forName("com.fs.starfarer.title.Object.A.Object", false, cl);
-            Class<?> store = Class.forName("com.fs.starfarer.title.Object.A.A", false, cl);
             MethodHandles.Lookup l = MethodHandles.publicLookup();
-            Object scores = l.findStatic(holder, "super", MethodType.methodType(store)).invoke();
+            Class<?> store = null;
+            MethodHandle holderGet = null;
+            Throwable missing = null;
+            for (String[] n : SCORE_NAMES) {
+                try {
+                    Class<?> holder = Class.forName(n[0], false, cl), st = Class.forName(n[2], false, cl);
+                    holderGet = l.findStatic(holder, n[1], MethodType.methodType(st));
+                    store = st;
+                    break;
+                } catch (ClassNotFoundException e) { missing = e; }
+                catch (NoSuchMethodException e) { missing = e; }
+            }
+            if (store == null) throw missing;
+            Object scores = holderGet.invoke();
             MethodHandle get = l.findVirtual(store, "o00000", MethodType.methodType(int.class, String.class));
             MethodHandle set = l.findVirtual(store, "o00000", MethodType.methodType(void.class, String.class, int.class));
             // 100%: a mission's score is its share of the enemy beaten, so none is ever higher (and the missions

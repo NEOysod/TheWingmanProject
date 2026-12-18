@@ -144,9 +144,11 @@ public final class BattleInfo {
                 for (int i = 0; i < np; i++) {
                     Planet p = planets.get(i);
                     w.out.writeUTF(cut(p.type));
-                    w.out.writeFloat(p.x); w.out.writeFloat(p.y); w.out.writeFloat(p.radius); w.out.writeFloat(p.gravity);
-                    w.out.writeFloat(p.angle); w.out.writeFloat(p.cloudAngle); w.out.writeFloat(p.tilt); w.out.writeFloat(p.pitch);
-                    w.out.writeFloat(p.scale);
+                    // A mod's planet can carry a NaN or runaway number (an angle that never wrapped): sent as a plain 0
+                    // (angles wrapped), so one odd value doesn't cost the joiner the whole battle description.
+                    w.out.writeFloat(p.x); w.out.writeFloat(p.y); w.out.writeFloat(p.radius); w.out.writeFloat(tame(p.gravity));
+                    w.out.writeFloat(angle(p.angle)); w.out.writeFloat(angle(p.cloudAngle)); w.out.writeFloat(angle(p.tilt)); w.out.writeFloat(angle(p.pitch));
+                    w.out.writeFloat(tame(p.scale));
                     w.out.writeBoolean(p.background);
                     w.out.writeBoolean(p.hasLight);
                     w.out.writeInt(p.light);
@@ -169,6 +171,15 @@ public final class BattleInfo {
             }
         } catch (IOException e) { throw new IllegalStateException(e); }
         return w.done();
+    }
+
+    /** NaN or a runaway number as 0. */
+    private static float tame(float v) { return Snapshot.bad(v) ? 0f : v; }
+
+    /** An angle in degrees brought into -360..360; NaN or infinite as 0. */
+    private static float angle(float v) {
+        if (v != v || Float.isInfinite(v)) return 0f;
+        return v % 360f;
     }
 
     public static BattleInfo decode(byte[] data) throws IOException {
@@ -249,9 +260,11 @@ public final class BattleInfo {
                 p.background = in.readBoolean();
                 p.hasLight = in.readBoolean();
                 p.light = in.readInt();
-                if (p.type.isEmpty() || Snapshot.bad(p.x) || Snapshot.bad(p.y) || Snapshot.bad(p.radius) || Snapshot.bad(p.gravity)
+                // A planet with impossible values is left out (the rest of the battle still comes through); it was
+                // read in full above and its looks below, so what follows stays in step.
+                boolean keep = !(p.type.isEmpty() || Snapshot.bad(p.x) || Snapshot.bad(p.y) || Snapshot.bad(p.radius) || Snapshot.bad(p.gravity)
                         || Snapshot.bad(p.angle) || Snapshot.bad(p.cloudAngle) || Snapshot.bad(p.tilt) || Snapshot.bad(p.pitch)
-                        || Snapshot.bad(p.scale) || p.radius < 0f) throw new IOException("planet with impossible values");
+                        || Snapshot.bad(p.scale) || p.radius < 0f);
                 int nv = in.readByte() & 0xFF;
                 if (nv > MAX_SPEC_VALUES) throw new IOException("too many planet looks: " + nv);
                 for (int k = 0; k < nv; k++) {
@@ -267,11 +280,11 @@ public final class BattleInfo {
                         case 5: v.a = in.readFloat(); v.b = in.readFloat(); v.c = in.readFloat(); break;
                         default: throw new IOException("unknown planet look kind " + v.kind);
                     }
-                    if (key.isEmpty() || Snapshot.bad(v.a) || Snapshot.bad(v.b) || Snapshot.bad(v.c)) throw new IOException("impossible planet look");
+                    if (key.isEmpty() || Snapshot.bad(v.a) || Snapshot.bad(v.b) || Snapshot.bad(v.c)) continue; // that look left out
                     p.specKeys.add(key);
                     p.specValues.add(v);
                 }
-                b.planets.add(p);
+                if (keep) b.planets.add(p);
             }
         }
         // Guard rail: a map with an impossible size is refused, not built.

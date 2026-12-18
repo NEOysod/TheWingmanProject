@@ -97,11 +97,11 @@ public class InternalsCheck {
         if (bay == null) fail("launch bay class", "none found");
         else {
             ok("launch bay class: " + show(bay));
-            hasField("BayQuiet PENDING", bay, "ØOõo00", "com.fs.starfarer.combat.ai.M$Oo", false);
-            hasField("BayQuiet TIMER", bay, "oOõo00", "com.fs.starfarer.util.IntervalTracker", false);
-            hasField("BayQuiet SPARKS", bay, "class.void$interface", "com.fs.starfarer.renderers.fx.oOOO", false);
-            hasField("BayQuiet QUEUED", bay, "new.void$interface", "int", false);
-            hasField("BayLink FIELD", bay, "õ0õo00", "com.fs.starfarer.combat.CombatFleetManager$O0", false);
+            hasField("BayQuiet PENDING", bay, "öOõo00", "com.fs.starfarer.combat.ai.M$Oo", false);
+            hasField("BayQuiet TIMER", bay, "ÔOõo00", "com.fs.starfarer.util.IntervalTracker", false);
+            hasField("BayQuiet SPARKS", bay, "null.void$interface", "com.fs.starfarer.renderers.fx.A", false);
+            hasField("BayQuiet QUEUED", bay, "class.void$interface", "int", false);
+            hasField("BayLink FIELD", bay, "OOõo00", "com.fs.starfarer.combat.CombatFleetManager$O0", false);
         }
         // WreckDice
         hasField("WreckDice", "com.fs.starfarer.util.Tesselator", "class", "java.util.Random", true);
@@ -116,16 +116,17 @@ public class InternalsCheck {
         hasField("TitleMenu gameBusy", "com.fs.starfarer.title.TitleScreenState", "dialogType", "com.fs.starfarer.title.TitleScreenState$o", false);
         hasField("TitleMenu gameBusy (codex)", "com.fs.starfarer.codex2.CodexDialog", "showing", "boolean", true);
         hasMethod("TitleMenu fader", widget, "getFader", "com.fs.graphics.util.Fader");
-        hasMethod("TitleLauncher high scores", "com.fs.starfarer.title.Object.A.Object", "super", "com.fs.starfarer.title.Object.A.A");
-        hasMethod("TitleLauncher high score get", "com.fs.starfarer.title.Object.A.A", "o00000", "int", "java.lang.String");
-        hasMethod("TitleLauncher high score set", "com.fs.starfarer.title.Object.A.A", "o00000", "void", "java.lang.String", "int");
+        String scoreStore = "com.fs.starfarer.title.C.super.o" + new String(new char[255]).replace('\0', 'O');
+        hasMethod("TitleLauncher high scores", "com.fs.starfarer.title.C.super.ooOO", "o00000", scoreStore);
+        hasMethod("TitleLauncher high score get", scoreStore, "o00000", "int", "java.lang.String");
+        hasMethod("TitleLauncher high score set", scoreStore, "o00000", "void", "java.lang.String", "int");
         // TitleLauncher
-        hasMethod("TitleLauncher missions", "com.fs.starfarer.loading.SpecStore", "Ò00000", "java.util.List");
-        hasMethod("TitleLauncher mission id", "com.fs.starfarer.title.Object.N", "Õ00000", "java.lang.String");
-        hasMethod("TitleLauncher accept", "com.fs.starfarer.title.TitleScreenState", "missionAccepted", "void", "com.fs.starfarer.title.Object.for");
+        hasMethod("TitleLauncher missions", "com.fs.starfarer.loading.SpecStore", "new", "java.util.List");
+        hasMethod("TitleLauncher mission id", "com.fs.starfarer.title.C.N", "Õ00000", "java.lang.String");
+        hasMethod("TitleLauncher accept", "com.fs.starfarer.title.TitleScreenState", "missionAccepted", "void", "com.fs.starfarer.title.C.for");
         hasMethod("TitleLauncher back", "com.fs.starfarer.title.TitleScreenState", "backToMenu", "void");
         try {
-            Constructor<?> k = cls("com.fs.starfarer.title.Object.for").getConstructor(cls("com.fs.starfarer.title.Object.N"));
+            Constructor<?> k = cls("com.fs.starfarer.title.C.for").getConstructor(cls("com.fs.starfarer.title.C.N"));
             ok("TitleLauncher mission: " + k);
         } catch (Throwable t) { fail("TitleLauncher mission constructor", t); }
         // MessageTap, MessageSpy
@@ -148,7 +149,7 @@ public class InternalsCheck {
             } catch (Throwable t) { fail("MessageSpy as built", t); }
         }
         // ObjectiveMirror
-        hasMethod("ObjectiveMirror spec lookup", "com.fs.starfarer.loading.SpecStore", "super", "java.lang.Object", "java.lang.Class", "java.lang.String");
+        hasMethod("ObjectiveMirror spec lookup", "com.fs.starfarer.loading.SpecStore", "o00000", "java.lang.Object", "java.lang.Class", "java.lang.String");
         hasMethod("ObjectiveMirror set script", "com.fs.starfarer.loading.specs.S", "Ó00000", "void", "java.lang.String");
         hasMethod("ObjectiveMirror its script", "com.fs.starfarer.loading.specs.S", "String", "com.fs.starfarer.api.combat.BattleObjectiveEffect");
         // straight out of a battle (WingmanClientPlugin.straightOut), CampaignStandIn
@@ -157,7 +158,7 @@ public class InternalsCheck {
         hasMethod("straightOut", "com.fs.starfarer.combat.CombatState", "goToState", "void", "java.lang.String");
         hasField("straightOut", "com.fs.starfarer.title.TitleScreenState", "STATE_ID", "java.lang.String", true);
         // teleporting systems (Movers.teleporterClass), Backdrop, GroupFire, FighterUnlock
-        hasClass("teleporter system", "com.fs.starfarer.combat.systems.J");
+        hasClass("teleporter system", "com.fs.starfarer.combat.systems.H");
         hasField("Backdrop light", "com.fs.starfarer.combat.entities.terrain.Planet", "lightColorOverride", "java.awt.Color", false);
         hasMethod("GroupFire", "com.fs.starfarer.combat.systems.WeaponGroup", "setCurrentActive", "void", "int");
         hasMethod("FighterUnlock", "com.fs.starfarer.combat.ai.M", "getLaunchCR", "float");
