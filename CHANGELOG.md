@@ -9,6 +9,11 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   and its high score, objectives, the teleporter system class, and the battle message feed. RC10's trade screen
   interface is now a whole UI panel, which the refit's stand-in screen implements. Host and joiners must all be
   on RC10 with this build.
+- **Divisions: Command and Control compatibility.** A ship a joiner flew stayed in its division on the host, so
+  the division's AI held back its ship system (and steered it); the only way round was leaving that ship out of
+  divisions. Now, while a joiner flies a ship, it is taken out of its division and flagged so Divisions leaves it
+  alone; when they leave it or hand it to the AI (U), Divisions takes it back. On joiners, Divisions no longer
+  orders the copies of the host's ships about: the host's Divisions commands. Saved divisions are never changed.
 - **One odd planet no longer stops a join.** A planet with a NaN or runaway value (from a mod) made joiners refuse
   the whole battle description, which also switched off the title-screen Co-op button ("planet with impossible
   values"). The host now sends such values as 0 (angles wrapped), and a joiner leaves out just that planet.

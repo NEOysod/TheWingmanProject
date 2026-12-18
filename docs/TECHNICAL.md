@@ -1382,6 +1382,27 @@ local player it does this only on autopilot; any other ship it treats as AI-flow
   following the host as usual. Hull, armour, CR and ammo restored on the host reach the joiner through the
   normal damage state.
 
+### 8.8a Divisions: Command and Control (`DivisionsCompat`)
+
+The mod (id `division_ai`, utility) wraps division members' AI in its `ShipCaptainAI` and blocks or gives their
+commands (`USE_SYSTEM`, movement, shields, venting, firing) from its coordinators; its only exception is
+`OtcAI.isPlayerManuallyPiloting` (the engine's player ship with no AI). Its plugin sits in the engine's custom data
+as `divisionai_active_plugin`.
+
+- **Host, `keepOutOfDivisions` (every 0.25 s):** each ship a joiner flies (not on autopilot, not a fighter) gets the
+  custom data flag `divisionai_non_combat_prop` = true, which `DivisionAutoFormer.isEligibleCombatHull` reads as
+  "not a combat hull" (so it is never assigned again), and is taken out of every battle group's divisions: removed
+  from `DivisionState.members` and `BattleGroupState.shipIdToDivision`, the division's `flagship` handed to its
+  first live member (Divisions re-picks its own at its next look). The plugin's private `playerGroup`,
+  `alliedAiGroup`, `enemyGroup` are read with `privateLookupIn`, the rest are public fields. A ship just taken out
+  gets `RemotePilotAI` back with `setShipAI` (the captain was in front of it). Ships no longer flown lose the flag
+  (only ones flagged here), and Divisions takes them back like any unassigned ship. Saved permanent divisions are
+  never touched.
+- **Joiner, `keepCopiesOutOfDivisions` (every 0.25 s):** every ship is flagged and kept out; one taken out gets a
+  `PuppetAI` again (not the joiner's own ship).
+- If Divisions' classes differ, the flag is still set and one line is logged. `test/wingman/DivisionsTest` runs
+  against the real `DivisionAI.jar` when it is on the class path.
+
 ### 8.9 Wingman's agent (optional, host): mods' "player ship" scripts for joiners (`agent/`, `AgentGate`, `AgentLink`)
 
 On each PC, a ship another person flies is an AI ship (on the host: joiners' ships; on a joiner: the host's

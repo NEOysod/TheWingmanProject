@@ -762,6 +762,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         if (leaveAtMillis > 0 && nowMs >= leaveAtMillis) { leaveBattle(false); return; }
         watch.tick();
         PluginGuard.scan(engine);
+        keepCopiesOutOfDivisions();
         if (!guardNoticeShown && !watch.newlyGuarded.isEmpty()) {
             guardNoticeShown = true;
             Ui.say(engine, "Co-op: the game closed last time on an error in these mods' battle scripts: " + watch.newlyGuarded
@@ -845,6 +846,7 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         watch.battleEnded();
         CommandTap.off();
         PluginGuard.battleEnded();
+        DivisionsCompat.battleEnded();
         MissedLookups.log(CampaignStandIn.copyInUse());
         CampaignStandIn.remove();
         LunaCopy.restore();
@@ -6656,6 +6658,27 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 if (auto) s.setInvalidTransferCommandTarget(!automatedShips);
             }
         } catch (Throwable t) { /* stays as the game set it */ }
+    }
+
+    private float divisionsAt = -100f;
+
+    /**
+     * Divisions (another mod), if it runs here: every ship is kept out of its divisions, as the copies follow the
+     * host (whose Divisions commands); one it had already taken gets a puppet's AI back. Our own ship is left its
+     * AI (none, flown by hand). See DivisionsCompat.
+     */
+    private void keepCopiesOutOfDivisions() {
+        if (clock - divisionsAt < 0.25f || engine == null) return;
+        divisionsAt = clock;
+        Object divisions = DivisionsCompat.plugin(engine);
+        if (divisions == null) return;
+        ShipAPI mine = engine.getPlayerShip();
+        try {
+            for (ShipAPI s : engine.getShips()) {
+                if (s == null || s.isFighter() || s.isHulk()) continue;
+                if (DivisionsCompat.keepOut(engine, divisions, s) && s != mine) s.setShipAI(new PuppetAI());
+            }
+        } catch (Throwable t) { /* next time */ }
     }
 
     private void matchSystemReadiness(Puppet own, float amount) {

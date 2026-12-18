@@ -12,7 +12,7 @@ rem every test but BridgeTest (needs LunaLib) and LaneTest (out of date), and no
 dir /s /b test\*.java | findstr /v /i /l "preview modfakes BridgeTest.java LaneTest.java" > build\tests.txt
 javac -nowarn -encoding UTF-8 -d build\test -cp "%CP%;test\modfakes" @build\tests.txt || ( echo TESTS DID NOT COMPILE & goto :end )
 set FAILED=0
-for %%T in (DataTest NetTest MotionTest LinkWatchTest AttackTest wingman.JumpTest wingman.SlotTest wingman.StatsTest wingman.StateTest wingman.FatesTest wingman.GuardTest wingman.TapTest wingman.net.GuessTest wingman.net.StallTest wingman.net.MeasureTest wingman.net.PartsTest wingman.net.PacerTest wingman.net.UdpStreamTest wingman.net.HudTest) do (
+for %%T in (DataTest NetTest MotionTest LinkWatchTest AttackTest wingman.JumpTest wingman.SlotTest wingman.StatsTest wingman.StateTest wingman.FatesTest wingman.GuardTest wingman.TapTest wingman.net.GuessTest wingman.net.StallTest wingman.net.MeasureTest wingman.net.PartsTest wingman.net.PacerTest wingman.net.UdpStreamTest wingman.net.HudTest wingman.DivisionsTest) do (
   java -cp "%CP%" %%T "%CORE%" > build\test\last.txt 2>&1
   if errorlevel 1 ( echo FAILED: %%T & type build\test\last.txt & set FAILED=1 ) else ( echo ok: %%T )
 )

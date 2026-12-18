@@ -665,6 +665,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         markPilots(); // at once, so scripts run for a ship that just changed hands (runSubsystems, the agent) see who flies it
         runSubsystems();
         keepPilots();
+        keepOutOfDivisions();
         watchLandings();
         handleRetreats();
         syncTargets();
@@ -2623,6 +2624,34 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         } catch (Throwable t) { /* a report is not worth an error */ }
     }
     private int fightersFlownHere;
+
+    private float divisionsAt = -100f;
+
+    /**
+     * Divisions (another mod), if it runs: the ships joiners fly are kept out of its divisions, so their systems,
+     * moves and shields answer the joiner and not the division (see DivisionsCompat). A ship taken out just now
+     * gets Wingman's pilot back at once (Divisions' captain was in front of it). Ships given back to the host's AI
+     * (U), or left, are Divisions' again.
+     */
+    private void keepOutOfDivisions() {
+        float now = engine.getTotalElapsedTime(false);
+        if (now - divisionsAt < 0.25f) return;
+        divisionsAt = now;
+        Object divisions = DivisionsCompat.plugin(engine);
+        if (divisions == null) return;
+        List<ShipAPI> flown = new ArrayList<ShipAPI>();
+        for (HostSession.Player p : session.getPlayers()) {
+            ShipAPI s = (ShipAPI) p.ship;
+            if (s == null || !s.isAlive() || s.isHulk() || s.isFighter() || onAutopilot.contains(p.id)) continue;
+            flown.add(s);
+            if (!DivisionsCompat.keepOut(engine, divisions, s)) continue;
+            if (p.savedAI instanceof RemotePilotAI && !((RemotePilotAI) p.savedAI).failed) {
+                try { s.setShipAI((RemotePilotAI) p.savedAI); } catch (Throwable t) { /* keepPilots tries again */ }
+            }
+            Global.getLogger(WingmanHostPlugin.class).info("Wingman: " + p.name + "'s ship was taken out of its Divisions division while they fly it");
+        }
+        DivisionsCompat.releaseAllBut(flown);
+    }
 
     private void keepPilots() {
         float now = engine.getTotalElapsedTime(false);
