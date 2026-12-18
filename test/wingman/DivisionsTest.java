@@ -66,6 +66,23 @@ public class DivisionsTest {
         Map<String, Object> ids = (Map<String, Object>) groupClass.getField("shipIdToDivision").get(group);
         ids.put("joiner", div); ids.put("other", div);
 
+        String human = DivisionsCompat.humanKey(plugin);
+        if (human != null) {
+            // a Divisions with the "flown by a human" mark: the ship is marked, stays in its division, and counts as
+            // flown by hand for every part of Divisions (isPlayerManuallyPiloting); release takes the mark away
+            Method manual = Class.forName("divisionai.OtcAI").getMethod("isPlayerManuallyPiloting", com.fs.starfarer.api.combat.CombatEngineAPI.class, ShipAPI.class);
+            check("human mark: Divisions' key", "divisionai_human_piloted".equals(human));
+            check("human mark: newly marked", DivisionsCompat.markHuman(human, joiners));
+            check("human mark: stays in its division", members.contains(joiners) && ids.containsKey("joiner"));
+            check("human mark: Divisions sees it flown by hand", (Boolean) manual.invoke(null, null, joiners));
+            check("human mark: others still Divisions'", !(Boolean) manual.invoke(null, null, other));
+            check("human mark: second time, nothing new", !DivisionsCompat.markHuman(human, joiners));
+            DivisionsCompat.releaseAllBut(new ArrayList<ShipAPI>());
+            check("human mark: released", !joiners.getCustomData().containsKey(human) && !(Boolean) manual.invoke(null, null, joiners));
+            System.out.println(failed == 0 ? "DivisionsTest OK, with the human mark (" + checks + " checks)" : "DivisionsTest FAILED " + failed + "/" + checks);
+            if (failed > 0) System.exit(1);
+            return;
+        }
         check("taken out of its division", DivisionsCompat.keepOut(null, plugin, joiners));
         check("no longer a member", !members.contains(joiners) && members.contains(other));
         check("no longer in the id map", !ids.containsKey("joiner") && ids.containsKey("other"));

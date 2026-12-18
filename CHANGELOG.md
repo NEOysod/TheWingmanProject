@@ -14,6 +14,9 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   divisions. Now, while a joiner flies a ship, it is taken out of its division and flagged so Divisions leaves it
   alone; when they leave it or hand it to the AI (U), Divisions takes it back. On joiners, Divisions no longer
   orders the copies of the host's ships about: the host's Divisions commands. Saved divisions are never changed.
+  Ready for a Divisions that knows ships flown by a human (a small change proposed to its author): with it, a
+  joiner's ship stays in its division and counts for the division's tactics, while its controls stay the joiner's,
+  just like the host's own ship. Wingman uses it by itself as soon as Divisions has it.
 - **Secrets of the Frontier's drone launchers no longer close a joiner's game.** The copy of a Cult of the Daydream
   ship firing its Barb/Nettle launcher looked over the drone wings nearby and asked each for its source ship; the
   host's drones, copied on the joiner, had none (only fighters in a hangar were given their carrier), and the game

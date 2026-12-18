@@ -1400,6 +1400,12 @@ as `divisionai_active_plugin`.
   never touched.
 - **Joiner, `keepCopiesOutOfDivisions` (every 0.25 s):** every ship is flagged and kept out; one taken out gets a
   `PuppetAI` again (not the joiner's own ship).
+- **With a Divisions that has the "flown by a human" mark** (public static `divisionai.OtcAI.HUMAN_PILOTED_KEY`,
+  read by its `isPlayerManuallyPiloting`; proposed to its author, `divisions-human-piloted.diff`): the host only sets
+  that key on the ships joiners fly (`DivisionsCompat.markHuman`) and takes nothing out. They stay in their
+  divisions and count for its tactics, formation and flagship choice, and every part of Divisions leaves their
+  controls alone, as for the host's own hand-flown ship; its captain hands back the AI it wrapped (Wingman's pilot)
+  instead of clearing it. The key is looked up once per battle (`humanKey`); without it, the take-out above.
 - If Divisions' classes differ, the flag is still set and one line is logged. `test/wingman/DivisionsTest` runs
   against the real `DivisionAI.jar` when it is on the class path.
 

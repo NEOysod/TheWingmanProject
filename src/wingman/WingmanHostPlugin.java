@@ -2628,8 +2628,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private float divisionsAt = -100f;
 
     /**
-     * Divisions (another mod), if it runs: the ships joiners fly are kept out of its divisions, so their systems,
-     * moves and shields answer the joiner and not the division (see DivisionsCompat). A ship taken out just now
+     * Divisions (another mod), if it runs: the ships joiners fly are marked as flown by a human, if that version of
+     * Divisions has the mark (they stay in their divisions), else kept out of its divisions; either way their
+     * systems, moves and shields answer the joiner and not the division (see DivisionsCompat). A ship taken out just now
      * gets Wingman's pilot back at once (Divisions' captain was in front of it). Ships given back to the host's AI
      * (U), or left, are Divisions' again.
      */
@@ -2640,10 +2641,15 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
         Object divisions = DivisionsCompat.plugin(engine);
         if (divisions == null) return;
         List<ShipAPI> flown = new ArrayList<ShipAPI>();
+        String human = DivisionsCompat.humanKey(divisions);
         for (HostSession.Player p : session.getPlayers()) {
             ShipAPI s = (ShipAPI) p.ship;
             if (s == null || !s.isAlive() || s.isHulk() || s.isFighter() || onAutopilot.contains(p.id)) continue;
             flown.add(s);
+            if (human != null) { // a Divisions that knows: the ship stays in its division, the controls stay the joiner's
+                DivisionsCompat.markHuman(human, s);
+                continue;
+            }
             if (!DivisionsCompat.keepOut(engine, divisions, s)) continue;
             if (p.savedAI instanceof RemotePilotAI && !((RemotePilotAI) p.savedAI).failed) {
                 try { s.setShipAI((RemotePilotAI) p.savedAI); } catch (Throwable t) { /* keepPilots tries again */ }
