@@ -3787,6 +3787,12 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (group == null || group == own) {
                 hostWings.put(sp.wingNet, own);
                 Puppet carrier = sp.carrierId < 0 ? null : puppets.get(sp.carrierId);
+                // The wing's source ship, as on the host, whether or not it has a hangar: fighters a weapon launches
+                // have none (Secrets of the Frontier's drone launchers set the firing ship), and scripts ask every
+                // wing of theirs for it without checking (SotF's findAlliedWing: the game closed on a joiner).
+                if (carrier != null) {
+                    try { if (own.getSourceShip() == null) own.setSourceShip(carrier.ship); } catch (Throwable t) { /* left without */ }
+                }
                 if (carrier != null && cfg != null && cfg.fighterHangars) BayLink.attach(carrier.ship, sp.bay, own, fighter, fm);
                 if (hostWings.size() > 400) { // long battle: forget wings that have no fighters left
                     for (Iterator<FighterWingAPI> it = hostWings.values().iterator(); it.hasNext();) {

@@ -14,6 +14,10 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   divisions. Now, while a joiner flies a ship, it is taken out of its division and flagged so Divisions leaves it
   alone; when they leave it or hand it to the AI (U), Divisions takes it back. On joiners, Divisions no longer
   orders the copies of the host's ships about: the host's Divisions commands. Saved divisions are never changed.
+- **Secrets of the Frontier's drone launchers no longer close a joiner's game.** The copy of a Cult of the Daydream
+  ship firing its Barb/Nettle launcher looked over the drone wings nearby and asked each for its source ship; the
+  host's drones, copied on the joiner, had none (only fighters in a hangar were given their carrier), and the game
+  closed. A copied wing now gets its source ship whenever the host's has one.
 - **One odd planet no longer stops a join.** A planet with a NaN or runaway value (from a mod) made joiners refuse
   the whole battle description, which also switched off the title-screen Co-op button ("planet with impossible
   values"). The host now sends such values as 0 (angles wrapped), and a joiner leaves out just that planet.
