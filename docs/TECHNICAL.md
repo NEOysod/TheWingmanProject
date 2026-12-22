@@ -265,6 +265,16 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
   joiners may fly automated ships (`automatedShips`: the joiner clears `setInvalidTransferCommandTarget`, which the
   game's Automated hullmod sets, on its copies of automated ships once a second; the host skips its refusal). Older
   builds ignore it. (87 and 88 are the radar's on the Stillwel/Shenannigans branch.)
+- **`MODULE_LOOSE` (91, host → joiners):** a destroyed section (module) came off its ship. When a section dies the
+  game rolls `0.5 × module_detach_chance_mult` for it to come off (`setStationSlot(null)`), and an armed one that does
+  cuts loose and kills the bare plates whose outlines touch it. Joiners' copies never roll (`neverDetach` sets the
+  stat to 0, which also spares the plates). The host keeps what is left of a dead section in `deadParts` (its
+  `DESPAWN` carries one more byte), sends this when its slot is gone (then it is in `wrecks`, followed but left out of
+  `CHECK`'s count), and a second `DESPAWN` when it is gone. Late joiners get dead sections built, made dead quietly
+  (`DESPAWN_WRECKED`) and cut loose. Older builds read none of it.
+- **Ramming wrecks (`net/Nudge`):** while our own ship is at a wreck and has knocked it, the joiner's own collision
+  moves it, with a light pull to the host's place, until 0.3 s and a round trip after the last knock. A wreck the host
+  doesn't have is given no collisions after 3 s (`passGhostWrecks`).
 - **`HUD` (90, host → the joiner flying that ship, droppable, 4×/s):** the host's combat panel figures for the
   ship a joiner flies (`Extras.Hud`, about 30 bytes): per weapon in `getAllWeapons` order its ammo and reload bar;
   the ship system's and phase cloak's charges, recharge bar, cooldown left and stage; per hangar its wing's

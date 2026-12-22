@@ -96,6 +96,7 @@ public final class NetStats {
             case Msg.PACE: return "battle pace";
             case Msg.RULES: return "host rules";
             case Msg.HUD: return "combat panel figures";
+            case Msg.MODULE_LOOSE: return "sections come loose";
             case Msg.WISH: return "wish list changes";
             case Msg.WISH_LIST: return "wish lists";
             case Msg.INPUT_MODE: return "controls mode";

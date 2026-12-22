@@ -632,12 +632,16 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             byte[] nebula = environment.nebula(engine);
             if (nebula != null) p.conn.send(Msg.NEBULA, nebula);
             for (byte[] fleet : fleetMsgs) p.conn.send(Msg.FLEET, fleet); // before the ships that belong to them
+            List<Integer> lostParts = lostPartsToSend();
+            for (Integer part : lostParts) p.conn.send(Msg.SPAWN, partSpawnMsgs.get(part)); // held until their ship comes
             for (byte[] spawn : spawnMsgs.values()) p.conn.send(Msg.SPAWN, spawn);
+            sendLostParts(p, lostParts, null);
             // Ships destroyed before this player arrived: built, then quietly turned into wrecks, then broken
             // up the way they have broken up here.
             for (Map.Entry<Integer, byte[]> wreck : wreckSpawnMsgs.entrySet()) {
                 if (!wrecks.containsKey(wreck.getKey())) continue;
                 p.conn.send(Msg.SPAWN, wreck.getValue());
+                sendLostParts(p, lostParts, wrecks.get(wreck.getKey())); // while their ship is still whole there
                 int wid = wreck.getKey();
                 p.conn.send(Msg.DESPAWN, new byte[] { (byte) (wid >>> 24), (byte) (wid >>> 16), (byte) (wid >>> 8), (byte) wid, Msg.DESPAWN_WRECKED });
             }
@@ -802,8 +806,9 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             w.out.writeInt(fighters);
             w.out.writeInt(sum);
             int wreckSum = 0;
-            for (Integer id : wrecks.keySet()) wreckSum += id;
-            w.out.writeInt(wrecks.size());
+            // (sections that came loose are followed like wrecks but not counted: older joiners don't know of them)
+            for (Integer id : wrecks.keySet()) if (!looseParts.contains(id)) wreckSum += id;
+            w.out.writeInt(wrecks.size() - looseParts.size());
             w.out.writeInt(wreckSum);
         } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
         session.broadcast(Msg.CHECK, w.done());
@@ -1319,13 +1324,15 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             if (!gone && !dead) { checkSide(e.getKey(), s); checkHullSize(e.getKey(), s); continue; }
             // A destroyed ship leaves a wreck, and the wreck is still part of the battle (see below), unless
             // there are already more wrecks than are worth keeping track of.
-            boolean part = false;
-            try { part = s.isStationModule() || s.isDrone(); } catch (Throwable t) { /* an ordinary ship */ }
+            boolean part = false, section = false;
+            try { section = s.isStationModule(); part = section || s.isDrone(); } catch (Throwable t) { /* an ordinary ship */ }
+            section = section && dead && !s.isFighter();
             boolean wreck = dead && !s.isFighter() && !part && wrecks.size() < MAX_WRECKS;
             Msg.W w = new Msg.W();
             try {
                 w.out.writeInt(e.getKey());
                 w.out.writeByte(!dead ? Msg.DESPAWN_REMOVED : wreck || s.isFighter() ? Msg.DESPAWN_DESTROYED : Msg.DESPAWN_NO_WRECK);
+                if (section) w.out.writeByte(1); // what is left of it is kept track of (see trackParts)
             } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
             session.broadcast(Msg.DESPAWN, w.done());
             byte[] description = spawnMsgs.remove(e.getKey());
@@ -1334,11 +1341,85 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
             it.remove();
             // A destroyed ship leaves a wreck, and the wreck is still part of the battle: it drifts, it blocks
             // shots, it can break up. It keeps the ship's number and goes on being reported (see trackWrecks).
+            if (section) {
+                deadParts.put(e.getKey(), s);
+                if (description != null) partSpawnMsgs.put(e.getKey(), description);
+            }
             if (wreck) {
                 wrecks.put(e.getKey(), s);
                 wreckIds.put(s, e.getKey());
                 if (description != null) wreckSpawnMsgs.put(e.getKey(), description);
             }
+        }
+    }
+
+    // ---- destroyed sections (modules) of multi-part ships ------------------------------------------------------
+    //
+    // When a section dies the game rolls dice: half the time (less or never with some hullmods) it comes off its
+    // ship, and an armed one that does cuts loose and kills the bare plates touching it. Each PC rolling its own
+    // made a station's sections come off on one and not the other. So only the host rolls (a joiner's copies never
+    // do, see WingmanClientPlugin.neverDetach): what is left of a dead section is kept track of here, joiners hear
+    // when it comes loose, it is then followed like a wreck, and they hear when it is gone.
+
+    /** Dead sections still fixed to their ship, by number (they go where it goes). */
+    private final Map<Integer, ShipAPI> deadParts = new LinkedHashMap<Integer, ShipAPI>();
+    /** Dead sections that came off: these are in wrecks too. */
+    private final Set<Integer> looseParts = new java.util.HashSet<Integer>();
+    /** How to build each dead section, for players who join later. */
+    private final Map<Integer, byte[]> partSpawnMsgs = new HashMap<Integer, byte[]>();
+
+    private void trackParts() {
+        if (deadParts.isEmpty()) return;
+        for (Iterator<Map.Entry<Integer, ShipAPI>> it = deadParts.entrySet().iterator(); it.hasNext();) {
+            Map.Entry<Integer, ShipAPI> e = it.next();
+            int id = e.getKey();
+            ShipAPI s = e.getValue();
+            if (!present.contains(s)) { // blown apart, or gone with its ship
+                session.broadcast(Msg.DESPAWN, partGone(id, Msg.DESPAWN_REMOVED));
+                partSpawnMsgs.remove(id);
+                it.remove();
+                continue;
+            }
+            boolean loose = false;
+            try { loose = s.getStationSlot() == null; } catch (Throwable t) { /* taken as fixed */ }
+            if (!loose || wrecks.size() >= MAX_WRECKS) continue;
+            it.remove();
+            wrecks.put(id, s);
+            wreckIds.put(s, id);
+            looseParts.add(id);
+            session.broadcast(Msg.MODULE_LOOSE, oneInt(id));
+        }
+    }
+
+    private static byte[] oneInt(int v) {
+        return new byte[] { (byte) (v >>> 24), (byte) (v >>> 16), (byte) (v >>> 8), (byte) v };
+    }
+
+    private static byte[] partGone(int id, byte how) {
+        return new byte[] { (byte) (id >>> 24), (byte) (id >>> 16), (byte) (id >>> 8), (byte) id, how, 1 };
+    }
+
+    /** Dead sections someone joining now is told of: those whose ship (or its wreck) is still here to build them with. */
+    private List<Integer> lostPartsToSend() {
+        List<Integer> out = new ArrayList<Integer>();
+        for (Integer id : partSpawnMsgs.keySet()) {
+            ShipAPI s = deadParts.containsKey(id) ? deadParts.get(id) : wrecks.get(id);
+            ShipAPI whole = null;
+            try { whole = s == null ? null : s.getParentStation(); } catch (Throwable t) { /* left out */ }
+            Integer wreckOf = whole == null ? null : wreckIds.get(whole);
+            if (whole != null && (ids.containsKey(whole) || (wreckOf != null && wreckSpawnMsgs.containsKey(wreckOf) && wrecks.containsKey(wreckOf)))) out.add(id);
+        }
+        return out;
+    }
+
+    /** Those of them that belong to this wreck (null: to any living ship): made dead there, quietly, and cut loose if they are here. */
+    private void sendLostParts(HostSession.Player p, List<Integer> parts, ShipAPI wreckOf) {
+        for (Integer id : parts) {
+            ShipAPI s = deadParts.containsKey(id) ? deadParts.get(id) : wrecks.get(id);
+            ShipAPI whole = s == null ? null : s.getParentStation();
+            if (whole == null || (wreckOf == null ? !ids.containsKey(whole) : whole != wreckOf)) continue;
+            p.conn.send(Msg.DESPAWN, partGone(id, Msg.DESPAWN_WRECKED));
+            if (looseParts.contains(id)) p.conn.send(Msg.MODULE_LOOSE, oneInt(id));
         }
     }
 
@@ -1426,6 +1507,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
      * goes out with the ship positions.
      */
     private void trackWrecks() {
+        trackParts();
         if (!wrecks.isEmpty()) {
             for (Iterator<Map.Entry<Integer, ShipAPI>> it = wrecks.entrySet().iterator(); it.hasNext();) {
                 Map.Entry<Integer, ShipAPI> e = it.next();
@@ -1435,6 +1517,8 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 wreckIds.remove(e.getValue());
                 wreckSpawnMsgs.remove(e.getKey());
                 sentWrecks.remove(e.getKey());
+                looseParts.remove(e.getKey());
+                partSpawnMsgs.remove(e.getKey());
                 it.remove();
             }
         }
@@ -1489,6 +1573,12 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
                 float dx = w.getLocation().x - s.getLocation().x, dy = w.getLocation().y - s.getLocation().y;
                 float d = dx * dx + dy * dy, reach = w.getCollisionRadius() + s.getCollisionRadius() + 150f;
                 if (d < best && d < reach * reach) { best = d; parent = e.getKey(); }
+            }
+            // Off a dead section still fixed to its ship? Joiners can't be told which (it isn't a wreck of its own).
+            for (ShipAPI d : deadParts.values()) {
+                float dx = d.getLocation().x - s.getLocation().x, dy = d.getLocation().y - s.getLocation().y;
+                float dd = dx * dx + dy * dy, reach = d.getCollisionRadius() + s.getCollisionRadius();
+                if (dd < best && dd < reach * reach) { best = dd; parent = -1; }
             }
             if (parent < 0) { wreckIds.put(s, -1); continue; } // nothing to say it belongs to; don't look at it again
             int id = nextNetId++;

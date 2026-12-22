@@ -151,6 +151,12 @@ public final class Msg {
      * fighters per hangar). Builds without it ignore it.
      */
     public static final byte HUD = 90;
+    /**
+     * Host -> joiners: a destroyed section (module) of a multi-part ship has come off it and drifts by itself: int its
+     * number. Joiners cut theirs loose too, and from then on it is followed like a wreck. (Its DESPAWN carries one
+     * more byte, which says the host keeps track of it; older builds read neither.)
+     */
+    public static final byte MODULE_LOOSE = 91;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

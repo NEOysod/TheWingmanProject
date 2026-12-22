@@ -74,6 +74,64 @@ final class TitleMenu {
         return getter.invoke(s);
     }
 
+    private static MethodHandle codexDismiss, codexFlagOff;
+    private static long staleSince;
+
+    /** The codex open on the title screen, or null. */
+    private static Object openCodex() {
+        try {
+            AppState s = AppDriver.getInstance().getCurrentState();
+            if (!(s instanceof com.fs.starfarer.title.TitleScreenState)) return null;
+            Object panel = ((com.fs.starfarer.title.TitleScreenState) s).getScreenPanel();
+            for (Object c : ((com.fs.starfarer.api.ui.UIPanelAPI) panel).getChildrenCopy2()) {
+                if (c != null && "com.fs.starfarer.codex2.CodexDialog".equals(c.getClass().getName())) return c;
+            }
+        } catch (Throwable t) { /* not found */ }
+        return null;
+    }
+
+    /**
+     * Close the codex if it is open on the title screen, as its own close button does. True if it was told to close
+     * (it is gone once gameBusy says so).
+     */
+    static boolean closeCodex() {
+        Object codex = openCodex();
+        if (codex == null) return false;
+        try {
+            if (codexDismiss == null) codexDismiss = MethodHandles.publicLookup().findVirtual(codex.getClass(), "dismiss", MethodType.methodType(void.class, int.class));
+            codexDismiss.invoke(codex, 0);
+            return true;
+        } catch (Throwable t) {
+            Global.getLogger(TitleMenu.class).info("Wingman: the codex could not be closed (" + t + ")");
+            return false;
+        }
+    }
+
+    /**
+     * The codex's own "I am open" flag is one for the whole game, and stays on if a battle starts or ends over an open
+     * codex: back on the title screen it said "open" for good. The game then opens no codex, and our screens stood
+     * aside for a window that wasn't there, with the main menu hidden behind them: nothing left to click. On for a
+     * second with no codex there: turned off.
+     */
+    private static boolean staleCodexFlag() {
+        if (openCodex() != null) { staleSince = 0; return false; }
+        long now = System.currentTimeMillis();
+        if (staleSince == 0) { staleSince = now; return false; }
+        if (now - staleSince < 1000) return false;
+        try {
+            if (codexFlagOff == null) {
+                Class<?> codex = Class.forName("com.fs.starfarer.codex2.CodexDialog", false, com.fs.starfarer.title.TitleScreenState.class.getClassLoader());
+                MethodHandle pli = MethodHandles.lookup().findStatic(MethodHandles.class, "privateLookupIn",
+                        MethodType.methodType(MethodHandles.Lookup.class, Class.class, MethodHandles.Lookup.class));
+                codexFlagOff = ((MethodHandles.Lookup) pli.invoke(codex, MethodHandles.lookup())).findStaticSetter(codex, "showing", boolean.class);
+            }
+            codexFlagOff.invoke(false);
+            Global.getLogger(TitleMenu.class).info("Wingman: the codex was still marked open after a battle, with none on screen; put right");
+        } catch (Throwable t) { /* at least our screens carry on */ }
+        staleSince = 0;
+        return true;
+    }
+
     /**
      * True while the game has a window of its own open on the title screen: one of its dialogs (settings, load game,
      * a "new high score" note after a mission...) or the codex. Our screens then stand aside, drawing nothing and
@@ -111,7 +169,8 @@ final class TitleMenu {
             AppState s = AppDriver.getInstance().getCurrentState();
             if (!(s instanceof com.fs.starfarer.title.TitleScreenState)) return false;
             if (dialogGetter != null && dialogGetter.invoke(s) != null) return true;
-            if (codexShowing != null && (Boolean) codexShowing.invoke()) return true;
+            if (codexShowing != null && (Boolean) codexShowing.invoke()) return !staleCodexFlag();
+            staleSince = 0;
             return ((com.fs.starfarer.title.TitleScreenState) s).isShowingCodex();
         } catch (Throwable t) {
             return false;

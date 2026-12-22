@@ -681,6 +681,12 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     + fluxSteps.skipped + " comparisons left out by a step); jumps (a teleporting system or a script) "
                     + ownJumps.jumpsHere + " here, " + ownJumps.jumpsThere + " on the host, " + ownJumps.skipped + " comparisons left out around them, "
                     + jumpSnaps + " times put straight to the real one after one");
+            if (partsLost + partsLoose + ramFrames + ghostWrecks > 0) {
+                Dbg.info(WingmanClientPlugin.class, "Wingman wrecks (joiner): " + partsLost + " ship sections destroyed as on the host, " + partsLoose
+                        + " came loose there and were cut loose here; our ship pushed wrecks for " + ramFrames + " frames; "
+                        + ghostWrecks + " wrecks the host doesn't have let through");
+                partsLost = 0; partsLoose = 0; ramFrames = 0; ghostWrecks = 0;
+            }
             String panel = panelReport();
             if (panel != null) Dbg.info(WingmanClientPlugin.class, "Wingman combat panel (joiner): " + panel);
             fluxFixes = 0;
@@ -1839,6 +1845,14 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 recentBuilt.clear();
                 for (Wreck w : wrecks.values()) if (engine.isEntityInPlay(w.ship)) engine.removeEntity(w.ship);
                 wrecks.clear();
+                for (Iterator<Wreck> it = deadParts.values().iterator(); it.hasNext();) { // (those on the ship we stay in stay with it)
+                    Wreck w = it.next();
+                    boolean ours = false;
+                    try { ours = keep != null && w.ship.getParentStation() == keep.ship; } catch (Throwable t) { /* told afresh */ }
+                    if (ours) continue;
+                    if (engine.isEntityInPlay(w.ship)) engine.removeEntity(w.ship);
+                    it.remove();
+                }
                 lostWrecks.clear();
                 heldModules.clear();
                 ghosted.clear();
@@ -1931,15 +1945,18 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 In in = Msg.reader(p.data);
                 int id = in.readInt();
                 byte how = in.readByte();
+                boolean tracked = in.remaining() > 0; // a section of a ship: the host goes on telling us of what is left of it
+                heldModules.remove(id); // its ship never came, or stays as it is here: nothing to build it on
                 Boolean neverBuilt = skippedIds.remove(id);
                 Puppet pp = puppets.remove(id);
                 if (pp == null && (how == Msg.DESPAWN_DESTROYED || how == Msg.DESPAWN_WRECKED)) {
                     // A ship we could not build has been destroyed: the host now has a wreck we don't.
-                    if (neverBuilt != null && !neverBuilt) lostWrecks.add(id);
+                    if (neverBuilt != null && !neverBuilt && !tracked) lostWrecks.add(id);
                     break;
                 }
                 if (pp == null) { // not a live ship: a wreck or a piece of one that is gone on the host
                     Wreck wreck = wrecks.remove(id);
+                    if (wreck == null) wreck = deadParts.remove(id);
                     if (wreck != null && engine.isEntityInPlay(wreck.ship)) engine.removeEntity(wreck.ship);
                     lostWrecks.remove(id);
                     for (int i = pendingSplits.size() - 1; i >= 0; i--) {
@@ -1984,7 +2001,18 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                             lostWrecks.add(id);
                         }
                     }
-                    destroy(pp.ship);
+                    if (pp.module && how == Msg.DESPAWN_WRECKED) { // lost before we got here: no fireworks now
+                        try { pp.ship.setExplosionScale(0f); } catch (Throwable t) { /* it goes off once */ }
+                    }
+                    if (!pp.ship.isHulk()) destroy(pp.ship); // (a section can already have died with its ship here)
+                    if (pp.module && tracked) {
+                        Wreck left = new Wreck();
+                        left.ship = pp.ship;
+                        left.guard = pp.guard;
+                        left.part = true;
+                        deadParts.put(id, left);
+                        partsLost++;
+                    }
                 } else {
                     if (pp.fighter) { // landed on its carrier: off the field, but still one of its wing (as on the host) until it flies again
                         try {
@@ -2117,6 +2145,15 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 strike(mp, targetId, x, y, facing, vx, vy, onShield);
                 break;
             }
+            case Msg.MODULE_LOOSE: {
+                int id = Msg.reader(p.data).readInt();
+                Wreck part = deadParts.remove(id);
+                if (part == null) break; // not built here
+                try { part.ship.setStationSlot(null); } catch (Throwable t) { /* it stays on its ship, but is steered all the same */ }
+                wrecks.put(id, part);
+                partsLoose++;
+                break;
+            }
             case Msg.WRECK_SPLIT: {
                 In in = Msg.reader(p.data);
                 int[] split = { in.readInt(), in.readInt(), 0, 0 };
@@ -2163,8 +2200,8 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 int hostWrecks = in.readInt(), hostWreckSum = in.readInt();
                 // Wrecks the same way, counting the ones we know of but could not show. A difference there is
                 // only looks, so it has to last longer, and only ever causes one refresh a battle.
-                int myWrecks = wrecks.size() + lostWrecks.size() + pendingSplits.size(), myWreckSum = 0;
-                for (Integer w : wrecks.keySet()) myWreckSum += w;
+                int myWrecks = lostWrecks.size() + pendingSplits.size(), myWreckSum = 0;
+                for (Map.Entry<Integer, Wreck> w : wrecks.entrySet()) if (!w.getValue().part) { myWrecks++; myWreckSum += w.getKey(); } // (loose sections aren't counted)
                 for (Integer w : lostWrecks) myWreckSum += w;
                 for (int[] w : pendingSplits) myWreckSum += w[1];
                 if (hostWrecks == myWrecks && hostWreckSum == myWreckSum) wreckMisses = 0;
@@ -3364,9 +3401,21 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                 }
                 Puppet mp = register(part, found);
                 mp.module = true;
+                neverDetach(found);
                 modulesShown++;
             }
         }
+    }
+
+    /**
+     * A copy's section never comes off its ship by this game's own dice: half the time a dying section does, and an
+     * armed one takes the bare plates touching it along (cut loose, then killed; here only cut loose, as our guard
+     * stops the killing: they floated off undamaged). The host's dice decide, see Msg.MODULE_LOOSE.
+     */
+    private static void neverDetach(ShipAPI section) {
+        try {
+            section.getMutableStats().getDynamic().getStat(com.fs.starfarer.api.impl.campaign.ids.Stats.MODULE_DETACH_CHANCE_MULT).modifyMult(NO_DAMAGE, 0f);
+        } catch (Throwable t) { /* it may come off by itself */ }
     }
 
     private void giveUpModule(int moduleId) {
@@ -4201,7 +4250,57 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
         ShipSpawn info;   // how to build the ship it was, should the wreck be lost here (whole wrecks only)
         boolean split;    // it has broken up, or is about to: no longer the whole ship
         boolean rebuilt;
+        boolean part;     // a destroyed section of a multi-part ship
         float goneAt;
+        final wingman.net.Nudge nudge = new wingman.net.Nudge();
+    }
+    /** Destroyed sections still fixed to their ship here, by number: they go where it goes (see Msg.MODULE_LOOSE). */
+    private final Map<Integer, Wreck> deadParts = new HashMap<Integer, Wreck>();
+    private int partsLost, partsLoose, ramFrames, ghostWrecks;
+    private float ghostLookAt;
+    /** Wrecks here the host knows nothing of, and since when. */
+    private final Map<ShipAPI, Float> unknownWrecks = new java.util.WeakHashMap<ShipAPI, Float>();
+
+    /** Now that it is a wreck, nothing on this PC may damage or break it. */
+    private void seal(Wreck w) {
+        w.sealed = true;
+        try {
+            MutableShipStatsAPI stats = w.ship.getMutableStats();
+            stats.getHullDamageTakenMult().modifyMult(NO_DAMAGE, 0f);
+            stats.getArmorDamageTakenMult().modifyMult(NO_DAMAGE, 0f);
+            stats.getBreakProb().modifyMult(NO_DAMAGE, 0f);
+            if (w.guard != null) w.guard.standAside = false; else w.ship.addListener(new HullGuard());
+        } catch (Throwable t) { /* it may then be shot apart here while the host's remains */ }
+    }
+
+    /** Our own ship is touching this wreck, or as good as. */
+    private boolean weAreAt(ShipAPI wreck) {
+        ShipAPI mine = engine.getPlayerShip();
+        if (mine == null || mine == placeholder || !mine.isAlive() || !byShip.containsKey(mine)) return false;
+        float dx = mine.getLocation().x - wreck.getLocation().x, dy = mine.getLocation().y - wreck.getLocation().y;
+        float reach = mine.getCollisionRadius() + wreck.getCollisionRadius() + 60f;
+        return dx * dx + dy * dy < reach * reach;
+    }
+
+    /**
+     * Once a second: a wreck on this screen that is not one the host told us of (a piece this game broke off by
+     * itself, one of a mod's script) is no obstacle on the host, so it is none here: ships and shots pass through it.
+     */
+    private void passGhostWrecks() {
+        if (clock - ghostLookAt < 1f) return;
+        ghostLookAt = clock;
+        Set<ShipAPI> known = java.util.Collections.newSetFromMap(new IdentityHashMap<ShipAPI, Boolean>());
+        for (Wreck w : wrecks.values()) known.add(w.ship);
+        for (Wreck w : deadParts.values()) known.add(w.ship);
+        for (ShipAPI s : engine.getShips()) {
+            if (s == null || !s.isHulk() || s.isFighter() || s == placeholder || s.isStationModule() || known.contains(s) || byShip.containsKey(s)) continue;
+            if (s.getCollisionClass() == CollisionClass.NONE) continue;
+            Float since = unknownWrecks.get(s);
+            if (since == null) { unknownWrecks.put(s, clock); continue; }
+            if (clock - since < 3f) continue; // word of it may be on its way
+            s.setCollisionClass(CollisionClass.NONE);
+            ghostWrecks++;
+        }
     }
     private final Map<Integer, Wreck> wrecks = new HashMap<Integer, Wreck>();
     /** Wrecks and pieces the host has that could not be made here. Known about, so not counted as drift. */
@@ -4298,29 +4397,28 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
                     continue;
                 }
                 if (!ship.isHulk()) continue;
-                if (!w.sealed) { // now that it is a wreck, nothing on this PC may damage or break it
-                    w.sealed = true;
-                    try {
-                        MutableShipStatsAPI stats = ship.getMutableStats();
-                        stats.getHullDamageTakenMult().modifyMult(NO_DAMAGE, 0f);
-                        stats.getArmorDamageTakenMult().modifyMult(NO_DAMAGE, 0f);
-                        stats.getBreakProb().modifyMult(NO_DAMAGE, 0f);
-                        if (w.guard != null) w.guard.standAside = false; else ship.addListener(new HullGuard());
-                    } catch (Throwable t) { /* it may then be shot apart here while the host's remains */ }
-                }
+                if (!w.sealed) seal(w);
                 Snapshot.ShipState t = w.target;
                 if (t == null) continue;
                 float age = Math.max(0f, Math.min(5f, clock - w.targetAt));
                 float tx = t.x + t.vx * age, ty = t.y + t.vy * age;
                 Vector2f loc = ship.getLocation();
                 float dx = tx - loc.x, dy = ty - loc.y;
-                float k = Math.min(1f, amount * 8f);
-                if (amount <= 0f || dx * dx + dy * dy > 400f * 400f) k = 1f;
+                boolean far = dx * dx + dy * dy > 400f * 400f;
+                boolean rammed = amount > 0f && !far && w.nudge.rammed(clock, ship.getVelocity().x, ship.getVelocity().y, weAreAt(ship), roundTrip);
+                float k = Math.min(1f, amount * w.nudge.pull(clock));
+                if (amount <= 0f || far) k = 1f;
                 loc.set(loc.x + dx * k, loc.y + dy * k);
-                ship.getVelocity().set(t.vx, t.vy);
                 ship.setFacing(ship.getFacing() + shortestTurn(ship.getFacing(), t.facing + t.angVel * age) * k);
-                ship.setAngularVelocity(t.angVel);
+                if (rammed) ramFrames++; // our ship is pushing it: this game's collision has its speed and spin (see Nudge)
+                else {
+                    ship.getVelocity().set(t.vx, t.vy);
+                    ship.setAngularVelocity(t.angVel);
+                }
+                w.nudge.left(clock, ship.getVelocity().x, ship.getVelocity().y);
             }
+            for (Wreck w : deadParts.values()) if (!w.sealed && engine.isEntityInPlay(w.ship) && w.ship.isHulk()) seal(w);
+            passGhostWrecks();
         } catch (Throwable t) {
             wrecksBroken = true;
             Global.getLogger(WingmanClientPlugin.class).error("Wingman: following the host's wrecks failed; wrecks drift on their own for the rest of this battle", t);

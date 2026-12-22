@@ -115,6 +115,7 @@ public class InternalsCheck {
         hasMethod("TitleMenu show", widget, "show", "void");
         hasField("TitleMenu gameBusy", "com.fs.starfarer.title.TitleScreenState", "dialogType", "com.fs.starfarer.title.TitleScreenState$o", false);
         hasField("TitleMenu gameBusy (codex)", "com.fs.starfarer.codex2.CodexDialog", "showing", "boolean", true);
+        hasMethod("TitleMenu closeCodex", "com.fs.starfarer.codex2.CodexDialog", "dismiss", "void", "int");
         hasMethod("TitleMenu fader", widget, "getFader", "com.fs.graphics.util.Fader");
         String scoreStore = "com.fs.starfarer.title.C.super.o" + new String(new char[255]).replace('\0', 'O');
         hasMethod("TitleLauncher high scores", "com.fs.starfarer.title.C.super.ooOO", "o00000", scoreStore);

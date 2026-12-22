@@ -4,6 +4,17 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Station and multi-section ship parts match the host's** (AoTD's Star Citadel, any station, modular ships). When a
+  section dies the game rolls dice for it to break off, and an armed one takes the armour plates touching it along.
+  Every PC rolled its own, so sections were gone on one screen and in place on another. Now only the host rolls;
+  joiners are told what broke off and what is gone, broken-off sections are followed like wrecks, and someone
+  joining late sees the sections already lost.
+- **Ramming wrecks as a joiner.** A wreck was put back in its place every frame while you pushed it, as if nothing
+  could move it, and threw your ship about. It now gives way as on the host. Wrecks the host doesn't have (broken-off
+  sections used to be some) no longer block you.
+- **Codex open when auto-join starts a battle: no more softlock.** The battle started over the open codex, the game
+  went on thinking it was open, and afterwards the title screen took no clicks. The codex is now closed first; with
+  another window open (settings, load game), auto-join waits for you to close it.
 - **Starsector 0.98.5a-RC10.** Built against RC10, with its renamed internals found and added (RC9's are kept as
   fallbacks): carriers' bays (no false "being built" sparks, host wings in the right hangar), the title-screen join
   and its high score, objectives, the teleporter system class, and the battle message feed. RC10's trade screen

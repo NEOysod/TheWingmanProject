@@ -150,6 +150,22 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     /** Back from the join mission: the game opens its missions list over everything; closed a few frames in (0: done). */
     private int missionListFrames;
 
+    /**
+     * Nothing of the game's own is open, so a battle can start. An open codex is closed first (it fades out, and this
+     * says yes a moment later); any other window (settings, load game) is waited for, the player closes it. A battle
+     * started over an open codex left the title screen unusable afterwards (see TitleMenu.staleCodexFlag).
+     */
+    private boolean titleClear() {
+        if (!TitleMenu.gameBusy()) return true;
+        long now = System.currentTimeMillis();
+        if (now - codexCloseAt > 1500) {
+            codexCloseAt = now;
+            if (TitleMenu.closeCodex()) Global.getLogger(WingmanTitlePlugin.class).info("Wingman title screen: closing the codex to join the host's battle");
+        }
+        return false;
+    }
+    private long codexCloseAt;
+
     private static boolean onTitle() {
         return Global.getCurrentState() == GameState.TITLE;
     }
@@ -231,7 +247,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             }
             // Coming back from a battle that had the wrong map: go straight in again.
             if (rejoinRequested && rejoinAt == 0) rejoinAt = now + 1200;
-            if (rejoinAt != 0 && now >= rejoinAt) {
+            if (rejoinAt != 0 && now >= rejoinAt && titleClear()) {
                 rejoinAt = 0;
                 rejoinRequested = false;
                 if (ClientLink.get().getState() == ClientLink.State.CONNECTED) { join(); if (launchFailed) open = true; }
@@ -247,7 +263,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             ClientLink.State state = link.getState();
             // Joining the host's battle by ourselves, a few seconds after hearing it has begun.
             if (autoJoinAt != 0 && (state != ClientLink.State.CONNECTED || autoJoinSkip)) autoJoinAt = 0;
-            if (autoJoinAt != 0 && now >= autoJoinAt && helpPage < 0 && reportPage < 0 && !settings.open) {
+            if (autoJoinAt != 0 && now >= autoJoinAt && helpPage < 0 && reportPage < 0 && !settings.open && titleClear()) {
                 autoJoinAt = 0;
                 Global.getLogger(WingmanTitlePlugin.class).info("Wingman title screen: joining the host's battle automatically");
                 join();
