@@ -1845,3 +1845,7 @@ tried again after 3 s, 5 s, then every 10 s, for 10 minutes, with what was typed
 stops it. The host keeps a returning player's P number (same name, same PC). In a battle the existing reconnect
 (about half a minute) runs first; when it gives up, the title screen carries on.
 
+The game makes a new `WingmanTitlePlugin` each time the title screen loads, while `ClientLink` lives on. A plugin that
+finds the link up without having joined itself fills its form from `SavedJoin` (`stillConnected()`), so the panel names
+the host and a drop after a battle is rejoined too.
+

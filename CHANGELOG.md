@@ -15,6 +15,9 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
 - **Codex open when auto-join starts a battle: no more softlock.** The battle started over the open codex, the game
   went on thinking it was open, and afterwards the title screen took no clicks. The codex is now closed first; with
   another window open (settings, load game), auto-join waits for you to close it.
+- **Co-op panel after a battle: it knows the host again.** Back on the title screen, still connected, a joiner's panel
+  said "Connected to ." over empty boxes. Pressing Enter there saved the empty address over the real one, and if the
+  link then dropped, Wingman didn't rejoin by itself. The boxes are now filled in with what you joined with.
 - **Starsector 0.98.5a-RC10.** Built against RC10, with its renamed internals found and added (RC9's are kept as
   fallbacks): carriers' bays (no false "being built" sparks, host wings in the right hangar), the title-screen join
   and its high score, objectives, the teleporter system class, and the battle message feed. RC10's trade screen

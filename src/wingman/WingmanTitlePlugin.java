@@ -199,6 +199,21 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         return mx >= bx() && mx <= bx() + W && my >= by() && my <= by() + H;
     }
 
+    /**
+     * Connected, but not from this plugin's form: back from a battle (the game makes a new plugin each time the title
+     * screen loads) or joined by another mod. The form is filled in with what was used, which every way of joining
+     * saves: left empty, it said "Connected to .", Enter in it saved an empty address over the real one, and a link
+     * that dropped was not rejoined.
+     */
+    private void stillConnected() {
+        if (cfg == null) cfg = WingmanConfig.load();
+        form.load(cfg.playerName);
+        connectedRaw = form.address.toString().trim();
+        connectedTo = connectedRaw;
+        connectedName = form.name().trim();
+        if (lastState != ClientLink.State.CONNECTING) welcomed = true; // the host let us in before the battle
+    }
+
     /** The name we last connected under (the host knows us by it). */
     private String connectedName;
 
@@ -261,6 +276,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             }
             ClientLink link = ClientLink.get();
             ClientLink.State state = link.getState();
+            if (state == ClientLink.State.CONNECTED && connectedRaw == null) stillConnected();
             // Joining the host's battle by ourselves, a few seconds after hearing it has begun.
             if (autoJoinAt != 0 && (state != ClientLink.State.CONNECTED || autoJoinSkip)) autoJoinAt = 0;
             if (autoJoinAt != 0 && now >= autoJoinAt && helpPage < 0 && reportPage < 0 && !settings.open && titleClear()) {
@@ -348,7 +364,6 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     if (cfg.autoJoin && !autoJoinSkip && !leftOnPurpose && !launchFailed && autoJoinAt == 0) {
                         autoJoinAt = System.currentTimeMillis() + 3000;
                         open = true; // show the countdown
-                        if (connectedRaw == null) { form.load(cfg.playerName); connectedRaw = form.address.toString().trim(); connectedTo = connectedRaw; }
                     }
                 } else if (p.type == Msg.BATTLE_END) {
                     JoinSetup.battleOver();
@@ -1134,14 +1149,6 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                     cfg = WingmanConfig.load();
                     form.load(cfg.playerName);
                     if (myAddresses == null) myAddresses = WingmanHostPlugin.myAddresses();
-                    // Still connected from before (back from a battle): Enter on the same address joins again.
-                    if (connectedRaw == null && state == ClientLink.State.CONNECTED) {
-                        connectedRaw = form.address.toString().trim();
-                        connectedTo = connectedRaw;
-                        welcomed = true;
-                        form.status = "Still connected to " + connectedTo + ".";
-                        form.statusColor = Panel.GOOD;
-                    }
                     try { Global.getSoundPlayer().playUISound("ui_button_pressed", 1f, 1f); } catch (Throwable t) { /* silent is fine */ }
                 }
             }
