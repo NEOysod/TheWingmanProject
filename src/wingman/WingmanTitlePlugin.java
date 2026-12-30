@@ -77,7 +77,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     private boolean lobbyOpen, lobbyShown, wasClickDown;
     /** What the corner window showed last frame (for clicks on it): one of the SHOWN_ values. */
     private int shown;
-    private static final int SHOWN_NONE = 0, SHOWN_REPORT = 1, SHOWN_SETTINGS = 2, SHOWN_HELP = 3, SHOWN_LOBBY = 4, SHOWN_COOP = 5;
+    private static final int SHOWN_NONE = 0, SHOWN_REPORT = 1, SHOWN_SETTINGS = 2, SHOWN_HELP = 3, SHOWN_LOBBY = 4, SHOWN_COOP = 5, SHOWN_MAP = 6;
     /** Keys made by clicks (key hints, close boxes), handed to the key handling with the next frame's input. */
     private final List<InputEventAPI> clicked = new ArrayList<InputEventAPI>();
     /** For a double click on a ship in the lobby's list: which, and when. */
@@ -214,6 +214,21 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         if (lastState != ClientLink.State.CONNECTING) welcomed = true; // the host let us in before the battle
     }
 
+    private boolean mapFailed;
+
+    /** The host shares its map and this player has the setting on. */
+    private boolean mapOffered() { return !mapFailed && roster != null && roster.mapShared && roster.hostState == 0 && cfg != null && cfg.mapJoin; }
+
+    private void mapPress() {
+        if (!mapOffered() && !MapJoin.asking) return;
+        try { MapJoin.press(cfg, roster.hostName); }
+        catch (Throwable t) {
+            mapFailed = true;
+            Global.getLogger(WingmanTitlePlugin.class).error("Wingman title screen: the host's map can't be asked for", t);
+            note("The host's map can't be opened on this version of the game.", Panel.WARN);
+        }
+    }
+
     /** The name we last connected under (the host knows us by it). */
     private String connectedName;
 
@@ -234,6 +249,14 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         LunaCopy.restoreIfLeft();
         wingman.api.WingmanAPI.deliver(); // other mods' messages, while we wait here between battles
         ObjectiveMirror.restoreIfLeft();
+        try { // coming back from the host's map, or on the way to it: nothing else starts meanwhile
+            MapHost.over("The host left the campaign.");
+            boolean battle = autoJoinAt != 0 || rejoinAt != 0 || rejoinRequested || !hostLine.isEmpty() || (roster != null && roster.hostState == 1);
+            if (MapJoin.title(ClientLink.get().getState() == ClientLink.State.CONNECTED, battle)) return;
+        } catch (Throwable t) {
+            if (!mapFailed) Global.getLogger(WingmanTitlePlugin.class).error("Wingman title screen: the host's map can't be offered", t);
+            mapFailed = true;
+        }
         gameRefit();
         if (missionListFrames > 0 && ++missionListFrames >= 3) { // (the list is shown as the title screen sets itself up)
             missionListFrames = 0;
@@ -524,6 +547,14 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 }
                 if (!e.isKeyboardEvent()) continue;
                 if (settings.open) break; // the settings page takes every key, below
+                if (MapJoin.agreeing && shown == SHOWN_MAP) { // so does the question whether this host is trusted
+                    if (e.isKeyDownEvent() && roster != null) {
+                        if (Panel.isEnter(e.getEventValue())) MapJoin.agree(cfg, roster.hostName);
+                        else if (e.getEventValue() == 1) MapJoin.agreeing = false;
+                    }
+                    e.consume();
+                    continue;
+                }
                 if (reportPage >= 0) { // so does the compatibility report
                     if (e.isKeyDownEvent()) {
                         int key = e.getEventValue();
@@ -683,6 +714,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         if (key >= 2 && key <= 9 && OfficerChoice.pending()) {                       // 1..8: our officer's skill (again: send it)
             if (key - 2 < OfficerChoice.skills.size()) { skillCard(OfficerChoice.chosen == key - 2 ? -1 : key - 2); return; }
         }
+        if (key == 50 && (mapOffered() || MapJoin.asking)) { mapPress(); return; }        // M: the host's map
         if (key == 19) { openRefit(); return; }                                         // R: refit the ship we picked
         if (key == 1) { lobbyOpen = false; return; }                                   // Esc: back to the panel
         if (key == 59) { helpPage = 0; return; }                                       // F1
@@ -707,7 +739,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         }
     }
 
-    private void note(String text, java.awt.Color color) { lobbyNote = text; lobbyNoteColor = color; }
+    private void note(String text, java.awt.Color color) { if (!MapJoin.asking) MapJoin.note = ""; lobbyNote = text; lobbyNoteColor = color; }
 
     /** What became of COPY MY CODE ("Copied."), shown under the code. */
     private String codeNote = "";
@@ -819,8 +851,10 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             v.hostLine = "Connected. The host is not in a battle yet.";
         }
         v.players = withHost.isEmpty() ? "" : "In this game: " + withHost;
-        v.note = lobbyNote;
-        v.noteColor = lobbyNoteColor;
+        boolean mapNote = !MapJoin.note.isEmpty();
+        v.note = mapNote ? MapJoin.note : lobbyNote;
+        v.noteColor = mapNote ? MapJoin.noteColor : lobbyNoteColor;
+        v.map = MapJoin.asking ? "STOP WAITING" : mapOffered() ? "SEE THE MAP" : "";
         v.refitMarket = roster == null ? "" : roster.refitMarket;
         v.refitOpen = !refitMember.isEmpty();
         v.refitData = refitData;
@@ -1244,6 +1278,11 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
                 if (screenUp) panel.renderCentred(680f, headerBottom, helpDoc(helpPage));
                 else panel.renderBelow(bx() + W, by() - 6f, boxWidth(), helpDoc(helpPage));
                 shown = SHOWN_HELP;
+                return;
+            }
+            if (MapJoin.agreeing && full && roster != null) {
+                panel.renderCentred(640f, Style.sh() - 60f, MapJoin.agreeDoc(roster.hostName));
+                shown = SHOWN_MAP;
                 return;
             }
             if (!open || full) { panel.hide(); return; }

@@ -23,6 +23,12 @@ public class WingmanModPlugin extends BaseModPlugin {
 
     @Override
     public void onGameLoad(boolean newGame) {
+        if (MapCopy.isCopy()) { // a joiner's copy of the host's campaign: nothing of ours that hosts or changes a campaign
+            try { MapScreen.install(); }
+            catch (Throwable t) { throw new IllegalStateException("Wingman: the host's map can't be watched over, so it isn't opened", t); }
+            return;
+        }
+        MapHost.over("The host loaded another save.");
         FriendRefit.forgetCampaign("The host loaded another save.");
         ObjectiveMirror.restore(); // a campaign's battles get every objective's own script
         try {
@@ -39,6 +45,10 @@ public class WingmanModPlugin extends BaseModPlugin {
                     + "joiners may have to leave a finished battle themselves", t);
         }
     }
+
+    /** A copy of the host's campaign is never saved, whoever asks (see MapCopy). */
+    @Override
+    public void beforeGameSave() { MapCopy.guardSave(); }
 
     static final class Watch implements EveryFrameScript {
         private long lastLook;

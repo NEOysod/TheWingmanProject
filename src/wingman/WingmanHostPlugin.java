@@ -364,6 +364,7 @@ public class WingmanHostPlugin extends BaseEveryFrameCombatPlugin {
     private boolean start() throws Exception {
         if (Global.getCurrentState() != GameState.COMBAT) { disabled = true; return false; } // title screen battle
         if (engine.getCustomData().containsKey(CLIENT_FLAG)) { disabled = true; return false; } // we are the joiner
+        if (MapCopy.isCopy()) { disabled = true; return false; } // a joiner on the host's map never hosts
         cfg = WingmanConfig.load();
         if (!cfg.hostEnabled) { disabled = true; return false; }
         try {

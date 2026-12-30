@@ -56,7 +56,7 @@ public final class JoinSetup {
                 effectClasses = m;
             }
             String effect = effectClasses.get(type);
-            if (SystemWatch.get().allowObjective(type, effect, CampaignStandIn.isInstalled())) return type;
+            if (SystemWatch.get().allowObjective(type, effect, CampaignStandIn.isInstalled() || MapCopy.isCopy())) return type;
             // Held back: made as itself (real name, icon, look) with a script that does nothing here.
             if (ObjectiveMirror.blank(type, effect)) {
                 com.fs.starfarer.api.Global.getLogger(JoinSetup.class).info("Wingman objectives: '" + type + "' (" + effect

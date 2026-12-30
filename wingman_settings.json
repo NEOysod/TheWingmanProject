@@ -83,6 +83,14 @@
     # fleet and pick the ship they want to fly in the next battle. false: only once a battle starts.
     "campaignLobby": true,
 
+    # TEST, off by default. Host: true lets friends open a copy of your whole campaign and ride along on your map.
+    # They could read everything in it, hidden places too. Every mod must match, utility mods as well.
+    "mapShare": false,
+
+    # TEST, off by default. Joiner: true shows a SEE THE MAP button in the lobby when the host shares theirs. Say yes
+    # only to hosts you trust, on your own network or a VPN: the connection isn't encrypted. Never saved here.
+    "mapJoin": false,
+
     # true: while you are docked at a market, friends get a Refit button for the ship they picked, and can send
     # you a refit of it. Nothing changes in your campaign unless you accept it. false: no Refit button.
     "friendRefit": true,

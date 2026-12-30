@@ -425,6 +425,9 @@ public final class Conn {
         return p;
     }
 
+    /** Messages waiting to go out: something big is fed in as this empties, so what matters more never waits long behind it. */
+    public int queued() { return outbox.size(); }
+
     public boolean isClosed() { return closed; }
     public String getCloseReason() { return closeReason; }
     public String getRemote() { return io.remote(); }

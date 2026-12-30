@@ -71,6 +71,8 @@ final class LobbyScreen {
         Color hostColor = Panel.TEXT, noteColor = Panel.DIM;
         int at;
         boolean hostInBattle;
+        /** What the button for the host's campaign map says ("" no button). */
+        String map = "";
     }
 
     LabelAPI label(String text, String font, Color color, float width) {
@@ -170,6 +172,12 @@ final class LobbyScreen {
                 hits.add(new float[] { bx, by, bw, bh, KEY, 28, 0 });
                 y = Math.min(y, by - 4f);
             }
+            else if (!v.map.isEmpty() && page != REFIT) { // the host's campaign map (M)
+                float bw = 220f, bh = 34f, bx = sw - m - bw, by = top - Style.TAB_H - 14f - bh;
+                Style.button(bx, by, bw, bh, v.map, TITLE, true, inside(bx, by, bw, bh));
+                hits.add(new float[] { bx, by, bw, bh, KEY, 50, 0 });
+                y = Math.min(y, by - 4f);
+            }
             y -= 10f;
             if (lunaCorner() > 0f) y = Math.min(y, sh * 0.975f - LUNA_BUTTONS_H / Style.u() - 8f);
             fill(m, y, sw - 2 * m, 1f, LINE);
@@ -179,7 +187,7 @@ final class LobbyScreen {
             String keys = page == REFIT ? "Click: choose     Mouse wheel: scroll the lists     Esc: back"
                     : page == FLEET
                     ? "Up/Down: choose     PgUp/PgDn: page     F: pick this ship     Delete: no pick     " + (v.hostInBattle ? "Enter: join the battle" : "Enter: pick")
-                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + Keys.name("chat") + ": chat     Tab: last battle     F1: how to     Esc: back"
+                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + (v.map.isEmpty() || v.hostInBattle ? "" : "M: the host's map     ") + Keys.name("chat") + ": chat     Tab: last battle     F1: how to     Esc: back"
                     : "Tab: the fleet     " + (v.hostInBattle ? "Enter: join the battle     " : "") + "Esc: back";
             List<String[]> k = Style.keys(keys);
             float keysH = Style.keysHeight(k, sw - 2 * m);

@@ -169,7 +169,7 @@ public final class WingmanAPI {
         List<String> lines = Collections.emptyList();
         HostSession s = HostSession.active();
         if (s != null && Global.getCurrentState() != GameState.COMBAT) lines = s.pump();
-        if (isJoined() && Global.getCurrentState() == GameState.CAMPAIGN) drainJoinerLink(); // (joined from the campaign: see join)
+        if (isJoined() && Global.getCurrentState() == GameState.CAMPAIGN && !wingman.MapState.onHostsMap()) drainJoinerLink(); // (joined from the campaign: see join)
         deliver();
         return lines;
     }
@@ -226,7 +226,7 @@ public final class WingmanAPI {
             case CONNECTED:
                 return "connected";
             case FAILED:
-                if (Global.getCurrentState() == GameState.CAMPAIGN) drainJoinerLink();
+                if (Global.getCurrentState() == GameState.CAMPAIGN && !wingman.MapState.onHostsMap()) drainJoinerLink();
                 return "failed: " + (refusal.isEmpty() ? ClientLink.get().getError() : "the host refused: " + refusal);
             default:
                 return "idle";

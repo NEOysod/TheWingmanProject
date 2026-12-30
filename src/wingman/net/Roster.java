@@ -48,6 +48,8 @@ public final class Roster {
     public String maxShipSize = "CAPITAL_SHIP";
     /** Friend refit: the market the host is docked at, where joiners may refit their picked ship; "" when they can't. */
     public String refitMarket = "";
+    /** The host lets joiners open a copy of its campaign map (see MapShare). */
+    public boolean mapShared;
     public List<Player> players = new ArrayList<Player>();
     public List<Member> members = new ArrayList<Member>();
 
@@ -96,6 +98,7 @@ public final class Roster {
                 w.out.writeUTF(cap(m.dmods, 400));
             }
             w.out.writeUTF(cap(refitMarket, 80));
+            w.out.writeBoolean(mapShared);
         } catch (IOException ex) { throw new IllegalStateException(ex); }
         return w.done();
     }
@@ -151,6 +154,7 @@ public final class Roster {
             r.members.add(m);
         }
         r.refitMarket = clean(in.readUTF());
+        r.mapShared = in.remaining() > 0 && in.readBoolean(); // (an older host doesn't say)
         return r;
     }
 

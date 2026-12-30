@@ -147,6 +147,11 @@ public class DataTest {
         check(m2.portrait.equals(mm.portrait) && m2.skills.equals(mm.skills) && m2.gear.equals(mm.gear) && m2.fits.equals(mm.fits) && m2.dmods.equals(mm.dmods), "roster: officer portrait and skills, weapons and wings for their pictures");
         check(ro2.refitMarket.isEmpty(), "roster: no refit by default");
         ro.refitMarket = "Jangala\n";
+        check(!Roster.decode(ro.encode()).mapShared, "roster: the map isn't shared by default");
+        ro.mapShared = true;
+        byte[] withMap = ro.encode();
+        check(Roster.decode(withMap).mapShared, "roster: the map is shared");
+        check(!Roster.decode(Arrays.copyOf(withMap, withMap.length - 1)).mapShared, "roster: an older host's, without the word on the map, still reads");
         check(Roster.decode(ro.encode()).refitMarket.equals("Jangala"), "roster: where friends may refit, cleaned");
 
         // ---- friend refit: what the refit screen shows ----

@@ -1,0 +1,177 @@
+package wingman;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Random;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+import com.thoughtworks.xstream.XStream;
+import com.thoughtworks.xstream.security.TypePermission;
+
+import wingman.net.ClientLink;
+import wingman.net.HostSession;
+import wingman.net.MapShare;
+import wingman.net.ModList;
+import wingman.net.Msg;
+
+/** The host's campaign map on a joiner's PC, without the game: the messages, the sending, and the safety pieces. */
+public class MapTest {
+    static int fails;
+    static void check(boolean ok, String what) { if (!ok) { fails++; System.out.println("FAIL " + what); } }
+
+    static MapShare.Offer coming(int id, int packed, long full) {
+        MapShare.Offer o = new MapShare.Offer(MapShare.COMING, "");
+        o.id = id; o.packed = packed; o.full = full;
+        return o;
+    }
+
+    static byte[] noise(int n) { byte[] b = new byte[n]; new Random(5).nextBytes(b); return b; }
+
+    static String clean(String text, int chunk, String... hide) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        MapCopy.NoPaths p = new MapCopy.NoPaths(out, Arrays.asList(hide));
+        byte[] b = text.getBytes("UTF-8");
+        for (int i = 0; i < b.length; i += chunk) p.write(b, i, Math.min(chunk, b.length - i));
+        p.close();
+        return new String(out.toByteArray(), "UTF-8");
+    }
+
+    static boolean refuses(XStream x, String xml) {
+        try { x.fromXML(xml); return false; } catch (Throwable t) { return true; }
+    }
+
+    public static void main(String[] a) throws Exception {
+        // ---- messages ----
+        MapShare.Where w = new MapShare.Where();
+        w.location = "corvus"; w.doing = "at Jangala"; w.date = 1L << 41; w.paused = true; w.x = -1500.5f; w.y = 22f; w.facing = 270f;
+        MapShare.Where w2 = MapShare.Where.decode(w.encode());
+        check(w2.location.equals("corvus") && w2.doing.equals("at Jangala") && w2.date == w.date && w2.paused && w2.x == w.x && w2.y == 22f && w2.facing == 270f, "where: round trip");
+        w.x = Float.NaN;
+        try { MapShare.Where.decode(w.encode()); check(false, "where: no place at all is refused"); } catch (java.io.IOException e) { /* refused */ }
+        MapShare.Offer o = MapShare.Offer.decode(coming(7, 1000, 9000).encode());
+        check(o.status == MapShare.COMING && o.id == 7 && o.packed == 1000 && o.full == 9000, "offer: round trip");
+        for (long[] bad : new long[][] { { 0, 5 }, { -1, 5 }, { 5, 0 }, { Integer.MAX_VALUE, 5 }, { 5, Long.MAX_VALUE } }) {
+            try { MapShare.Offer.decode(coming(1, (int) bad[0], bad[1]).encode()); check(false, "offer: impossible size " + bad[0] + "/" + bad[1]); } catch (java.io.IOException e) { /* refused */ }
+        }
+
+        // ---- receiving ----
+        for (int size : new int[] { 1, MapShare.PIECE - 1, MapShare.PIECE, MapShare.PIECE + 1, 5 * MapShare.PIECE + 77 }) {
+            byte[] data = noise(size);
+            MapShare.Incoming in = new MapShare.Incoming();
+            in.begin();
+            in.take(Msg.MAP_OFFER, coming(3, size, size).encode());
+            for (int i = 0; i < MapShare.pieces(size); i++) {
+                check(in.takeWhole() == null, "receiving: not whole before the last piece");
+                in.take(Msg.MAP_PIECE, MapShare.piece(3, i, data));
+            }
+            check(Arrays.equals(in.takeWhole(), data), "receiving: " + size + " bytes arrive as sent");
+            check(in.takeWhole() == null, "receiving: taken once");
+        }
+        byte[] data = noise(3 * MapShare.PIECE);
+        MapShare.Incoming in = new MapShare.Incoming();
+        in.take(Msg.MAP_OFFER, coming(3, data.length, 9).encode());
+        in.take(Msg.MAP_PIECE, MapShare.piece(3, 0, data));
+        check(in.offer() == null, "receiving: nothing is taken that wasn't asked for");
+        in.begin();
+        in.take(Msg.MAP_OFFER, coming(3, data.length, 9).encode());
+        in.take(Msg.MAP_PIECE, MapShare.piece(2, 0, data));
+        check(in.percent() == 0, "receiving: pieces of another packing are left out");
+        in.take(Msg.MAP_PIECE, MapShare.piece(3, 1, data));
+        check(in.offer().status == MapShare.NO, "receiving: a missing piece ends it");
+        in.begin();
+        in.take(Msg.MAP_OFFER, coming(3, MapShare.PIECE / 2, 9).encode());
+        in.take(Msg.MAP_PIECE, MapShare.piece(3, 0, data));
+        check(in.offer().status == MapShare.NO && in.takeWhole() == null, "receiving: more than announced ends it");
+        in.begin();
+        in.take(Msg.MAP_OFFER, coming(3, data.length, 9).encode());
+        in.take(Msg.MAP_PIECE, MapShare.piece(3, 0, data));
+        in.clear();
+        in.take(Msg.MAP_PIECE, MapShare.piece(3, 1, data));
+        check(in.offer() == null && in.takeWhole() == null, "receiving: what still comes after giving up is dropped");
+        in.take(Msg.MAP_OFFER, new MapShare.Offer(MapShare.OVER, "gone").encode());
+        check("gone".equals(in.takeEnded()) && in.takeEnded() == null, "receiving: the host ends it, heard once");
+        in.take(Msg.MAP_OFFER, new byte[] { 1 });
+        in.take(Msg.MAP_STATE, new byte[] { 1 });
+        check(in.takeWhere() == null, "receiving: garbled messages are passed over");
+
+        // ---- folder names left out ----
+        String home = "C:\\Users\\Bob", game = "C:\\Users\\Bob\\Games\\Starsector";
+        String text = "<a>C:\\Users\\Bob\\Games\\Starsector\\mods\\X</a><b>c:/users/bob/stuff</b><c>C:\\Users\\Alice</c>C:\\Users\\Bo";
+        for (int chunk : new int[] { 1, 2, 7, 13, 1000 }) {
+            check(clean(text, chunk, home, game, null, "C:\\", "/").equals("<a>.\\mods\\X</a><b>./stuff</b><c>C:\\Users\\Alice</c>C:\\Users\\Bo"),
+                    "folder names, " + chunk + " at a time: " + clean(text, chunk, home, game));
+        }
+        check(clean("nothing here \u2603", 3, home).equals("nothing here \u2603"), "folder names: other text as it was");
+        check(clean(text, 5).equals(text), "folder names: none known, nothing changed");
+        String amp = "D:\\Tom & Jerry's\\game";
+        check(clean("<p>D:\\Tom &amp; Jerry&apos;s\\game\\x</p>", 4, amp).equals("<p>.\\x</p>"), "folder names: as written in a save");
+
+        // ---- never more than announced ----
+        ByteArrayOutputStream z = new ByteArrayOutputStream();
+        GZIPOutputStream gz = new GZIPOutputStream(z);
+        gz.write(new byte[5000000]);
+        gz.close();
+        MapCopy.Limit lim = new MapCopy.Limit(new GZIPInputStream(new ByteArrayInputStream(z.toByteArray())), 100000);
+        long got = 0;
+        try { byte[] b = new byte[4096]; for (int n; (n = lim.read(b, 0, b.length)) > 0; ) got += n; check(false, "limit: a small download can't unpack without end"); }
+        catch (java.io.IOException e) { check(got <= 100000, "limit: stopped at " + got); }
+
+        // ---- the strict list, on the same reader library ----
+        XStream x = new XStream(new com.thoughtworks.xstream.io.xml.StaxDriver());
+        MapCopy.lock(x, new TypePermission() {
+            public boolean allows(Class t) { return t != null && MapCopy.PLAIN.contains(t.getName()); }
+        });
+        HashMap<String, Object> plain = new HashMap<String, Object>();
+        plain.put("a", 1);
+        check(plain.equals(x.fromXML(new XStream(new com.thoughtworks.xstream.io.xml.StaxDriver()).toXML(plain))), "strict list: plain things open");
+        check(refuses(x, "<java.lang.ProcessBuilder><command><string>x</string></command></java.lang.ProcessBuilder>"), "strict list: a program to run");
+        check(refuses(x, "<dynamic-proxy><interface>java.lang.Runnable</interface><handler class=\"java.beans.EventHandler\"/></dynamic-proxy>"), "strict list: a proxy");
+        check(refuses(x, "<map><entry><string>a</string><java.net.URL>http://localhost/</java.net.URL></entry></map>"), "strict list: hidden inside a plain one");
+        check(refuses(x, "<list><java.io.File>x</java.io.File></list>"), "strict list: a file");
+        boolean threw = false;
+        try { MapCopy.lock(new XStream(new com.thoughtworks.xstream.io.xml.StaxDriver()), new TypePermission() { public boolean allows(Class t) { return true; } }); } catch (IllegalStateException e) { threw = true; }
+        check(threw, "strict list: one that refuses nothing is noticed, and nothing is opened");
+
+        // ---- a host and a joiner, over a real connection ----
+        int port = 24877;
+        ModList mods = new ModList();
+        mods.add("m", "M", "1", false);
+        mods.add("u", "U", "2", true);
+        HostSession host = HostSession.getOrStart(port, 4, 20, "Host", mods, HostSession.MOD_CHECK_CONTENT);
+        ClientLink link = ClientLink.get();
+        link.connect("127.0.0.1", port, "Friend", mods, "", "");
+        for (int i = 0; i < 500 && host.getPlayers().isEmpty(); i++) { host.pump(); Thread.sleep(10); }
+        check(host.getPlayers().size() == 1, "link: joined");
+        HostSession.Player p = host.getPlayers().get(0);
+        check(p.mods.mods.size() == 2 && ModList.differences(mods, p.mods, true).isEmpty(), "link: the joiner's mods are kept, utility ones too");
+        MapShare.incoming.begin();
+        for (int i = 0; i < 300 && link.getState() != ClientLink.State.CONNECTED; i++) Thread.sleep(10);
+        link.getConn().send(Msg.MAP_JOIN, MapShare.join(MapShare.OPENED, "12"));
+        link.getConn().send(Msg.MAP_JOIN, MapShare.join(MapShare.ASK, ""));
+        for (int i = 0; i < 300 && p.mapWords.size() < 2; i++) { host.pump(); Thread.sleep(10); }
+        check(p.mapWords.size() == 2 && (Integer) p.mapWords.get(0)[0] == MapShare.OPENED && "12".equals(p.mapWords.get(0)[1])
+                && (Integer) p.mapWords.get(1)[0] == MapShare.ASK, "link: the host hears each word, in order");
+        byte[] big = noise(9 * 1024 * 1024 + 123);
+        p.conn.send(Msg.MAP_OFFER, coming(44, big.length, 1).encode());
+        MapShare.Sending s = new MapShare.Sending(44, big);
+        byte[] whole = null;
+        boolean done = false;
+        int most = 0;
+        for (int i = 0; i < 6000 && whole == null; i++) {
+            if (!done) done = s.feed(p.conn);
+            most = Math.max(most, p.conn.queued());
+            host.pump();
+            whole = MapShare.incoming.takeWhole();
+            Thread.sleep(2);
+        }
+        check(Arrays.equals(whole, big), "link: a 9 MB campaign arrives whole");
+        check(most <= 8, "link: never many pieces waiting ahead of other messages (" + most + ")");
+        link.disconnect();
+        HostSession.stopActive();
+        System.out.println(fails == 0 ? "MAP TEST OK" : fails + " FAILED");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+}

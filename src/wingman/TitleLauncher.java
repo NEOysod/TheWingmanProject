@@ -101,6 +101,20 @@ final class TitleLauncher {
     static String start(String missionId) {
         AppState state = AppDriver.getInstance().getCurrentState();
         if (!(state instanceof TitleScreenState)) return "the game is not on the title screen";
+        return start(missionId, state, false);
+    }
+
+    /**
+     * The same from the campaign map, for a joiner on a copy of the host's (MapCopy): the mission is loaded as the title
+     * screen would on its way out, and the battle told to come back to the map, as the game's simulator does.
+     */
+    static String startFromMap(String missionId) {
+        AppState state = AppDriver.getInstance().getCurrentState();
+        if (!MapCopy.isCopy() || !MapCopy.CAMPAIGN.equals(state.getID())) return "the game is not on the host's map";
+        return start(missionId, state, true);
+    }
+
+    private static String start(String missionId, AppState state, boolean fromMap) {
         try {
             ClassLoader cl = TitleScreenState.class.getClassLoader();
             Class<?> store = Class.forName("com.fs.starfarer.loading.SpecStore", false, cl);
@@ -128,6 +142,18 @@ final class TitleLauncher {
                 // Preparing the mission runs its definition script (which asks the host about its battlefield);
                 // accepting it makes the title screen switch to the battle on its next frame.
                 noHighScore(missionId);
+                if (fromMap) {
+                    Object mission = make.invoke(spec);
+                    MethodType plain = MethodType.methodType(void.class);
+                    l.findVirtual(mission.getClass(), "finishRefitOnAllShips", plain).invoke(mission);
+                    l.findVirtual(mission.getClass(), "load", plain).invoke(mission);
+                    com.fs.starfarer.combat.CombatEngine e = com.fs.starfarer.combat.CombatEngine.getInstance();
+                    e.setMissionId(missionId);
+                    e.getContext().setStandoffRange(0f);
+                    e.setStateToReturnTo(MapCopy.CAMPAIGN);
+                    state.goToState(com.fs.starfarer.combat.CombatState.STATE_ID);
+                    return null;
+                }
                 accept.invoke(state, make.invoke(spec));
                 launched = true;
                 return null;

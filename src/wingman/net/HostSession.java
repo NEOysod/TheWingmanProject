@@ -55,6 +55,10 @@ public final class HostSession {
         public byte[] refitRequest;
         /** Wish list changes from this player (WishMessage), oldest first; the game thread takes them. */
         public final java.util.List<byte[]> wishes = new java.util.ArrayList<byte[]>();
+        /** What this player says about the map (Msg.MAP_JOIN), oldest first: { Integer word (MapShare.ASK...), String why }. */
+        public final java.util.List<Object[]> mapWords = new java.util.ArrayList<Object[]>();
+        /** Their mods as they told us when joining: the map needs every one to match, utility mods too. */
+        public ModList mods = new ModList();
         public int built, skipped;
         /** This player came back on a new connection, and this is the old one being cleared away. */
         public boolean replaced;
@@ -630,6 +634,7 @@ public final class HostSession {
                         for (Player q : players) if (q.slot == pl.slot) { taken = true; pl.slot++; break; }
                     }
                 }
+                pl.mods = theirMods;
                 pl.name = name.trim().isEmpty() ? "Player " + pl.id : name.trim();
                 players.add(pl);
                 lobbyDirty = true;
@@ -710,6 +715,12 @@ public final class HostSession {
                     }
                     else if (p.type == Msg.REFIT_REQUEST) {
                         if (p.data.length <= 64 * 1024) pl.refitRequest = p.data; // the last one counts; the game thread reads it
+                    }
+                    else if (p.type == Msg.MAP_JOIN) {
+                        In in = Msg.reader(p.data);
+                        int word = in.readByte();
+                        String why = Roster.cleanLong(in.readUTF());
+                        if (pl.mapWords.size() < 20) pl.mapWords.add(new Object[] { word, why });
                     }
                     else if (p.type == Msg.OFFICER_PICK) {
                         try { String id = Msg.readUtf(p.data); if (id.length() <= 100) pl.officerPick = id; } catch (Throwable t) { /* garbled */ }
