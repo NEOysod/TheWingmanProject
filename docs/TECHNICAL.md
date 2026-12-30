@@ -1658,7 +1658,9 @@ Needs the agent on the host.
   `beforeGameSave`: that crashes the game.
 - **On the map (`MapScreen`):** always paused, the game's own interface hidden and its keys taken, the player fleet put
   where the host's is. Dialogs mods open are closed; more than five in 20 s leaves the map. A battle starts with
-  `TitleLauncher.startFromMap`, and `straightOut` returns to the map. Esc twice leaves. No hosting, stand-in campaign or
+  `TitleLauncher.startFromMap`, and `straightOut` returns to the map (the
+  game's own Exit in a battle goes to the lobby). The countdown starts with `BATTLE_INFO`, not the roster (`MapBattle`).
+  A place come to later gets its first moment (`MapCopy.wake`), or its planets aren't drawn. Esc twice leaves. No hosting, stand-in campaign or
   other Wingman campaign scripts run in a copy (`MapCopy.isCopy`).
 - **Any failure** goes back to the title screen lobby, still connected.
 - **What it doesn't protect against:** code inside mods both players have can still be reached through data, data can

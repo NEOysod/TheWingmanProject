@@ -44,8 +44,11 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     private String missing = "";
 
     // the host's battle, and the way into it
-    private boolean battleOn;
-    private long joinAt;
+    private final MapBattle battle = new MapBattle();
+    /** In a battle joined from the map. Still so on the title screen: the game's own Exit was used in that battle. */
+    static boolean inBattle;
+    /** The places that have had their first moment (see MapCopy.wake); the first we are in had it on opening. */
+    private final java.util.Set<String> awake = new java.util.HashSet<String>();
     private String hostName = "The host";
 
     // leaving, and rejoining after a drop
@@ -97,29 +100,29 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         if (WingmanTitlePlugin.hostBattleOver) { // back from a battle that ended
             WingmanTitlePlugin.hostBattleOver = false;
             WingmanTitlePlugin.leftOnPurpose = false;
-            battleOn = false;
-            joinAt = 0;
+            battle.over();
             MapJoin.say("The report of the battle is in the lobby. REFRESH brings this map up to date.", Panel.DIM);
         }
 
         ClientLink link = ClientLink.get();
         if (!connected(link, now)) return;
+        if (hostName.equals("The host") && !link.hostName.equals("Host")) hostName = link.hostName;
         Conn c = link.getConn();
         if (c != told) { told = c; MapJoin.tell(MapShare.OPENED, MapCopy.id); }
         messages(c, now);
         if (WingmanTitlePlugin.rejoinRequested) { // out of a battle with the wrong battlefield: straight back in
             WingmanTitlePlugin.rejoinRequested = false;
-            battleOn = true;
-            joinAt = now + 1200;
+            battle.on = true;
+            battle.joinAt = now + 1200;
         }
-        if (joinAt != 0 && now >= joinAt) { joinBattle(); return; }
+        if (battle.joinAt != 0 && now >= battle.joinAt) { joinBattle(); return; }
 
         String over = MapShare.incoming.takeEnded();
         if (over != null) { leave(over.isEmpty() ? "The host left the map." : over, MapShare.STOP); return; }
         MapShare.Where w = MapShare.incoming.takeWhere();
         if (w != null) where = w;
         ride(s);
-        if (MapJoin.follow() && !battleOn) leave("", -1); // a fresh copy is here: the title screen opens it at once
+        if (MapJoin.follow() && !battle.on) leave("", -1); // a fresh copy is here: the title screen opens it at once
     }
 
     /** Windows other mods open on loading: closed. If they keep coming, this map isn't for us. */
@@ -143,8 +146,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         if (droppedAt == 0) {
             droppedAt = now;
             retryAt = now + 3000;
-            joinAt = 0;
-            battleOn = false; // (told again once we are back)
+            battle.over(); // (told again once we are back)
             MapJoin.cancel();
             Global.getLogger(MapScreen.class).info("Wingman map: the link to the host dropped");
         }
@@ -170,19 +172,17 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             else if (p.type == Msg.WISH_LIST) WishView.onList(p.data);
             else if (p.type == Msg.BATTLE_INFO) {
                 JoinSetup.remember(BattleInfo.decode(p.data));
-                if (!battleOn && cfg.autoJoin && !WingmanTitlePlugin.leftOnPurpose) joinAt = now + 3000;
-                battleOn = true;
+                battle.battlefield(now, cfg.autoJoin && !WingmanTitlePlugin.leftOnPurpose);
             } else if (p.type == Msg.BATTLE_END) {
                 JoinSetup.battleOver();
-                battleOn = false;
-                joinAt = 0;
+                battle.over();
                 WingmanTitlePlugin.leftOnPurpose = false;
             } else if (p.type == Msg.ROSTER) {
                 Roster r = Roster.decode(p.data);
                 hostName = r.hostName;
                 Roster.Member mine = r.pickOf(HostSession.cleanName(cfg.playerName));
                 JoinSetup.lobbyPick = mine == null ? null : new String[] { mine.shipName, mine.hullName };
-                if (r.hostState == 1) battleOn = true;
+                battle.roster(r.hostState);
             }
         }
     }
@@ -190,7 +190,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     // ---- into the host's battle ----
 
     private void joinBattle() {
-        joinAt = 0;
+        battle.joinAt = 0;
         WingmanTitlePlugin.leftOnPurpose = false;
         String problem;
         try { problem = TitleLauncher.startFromMap("wingman_join"); }
@@ -198,7 +198,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             problem = String.valueOf(t);
             Global.getLogger(MapScreen.class).warn("Wingman map: could not go into the battle from the map; by the title screen instead", t);
         }
-        if (problem == null) { Global.getLogger(MapScreen.class).info("Wingman map: into the host's battle"); return; }
+        if (problem == null) { inBattle = true; Global.getLogger(MapScreen.class).info("Wingman map: into the host's battle"); return; }
         leave("The battle could not be joined from the map (" + problem + "), so you were taken to it from the lobby.", MapShare.FAILED);
         WingmanTitlePlugin.rejoinRequested = true; // the title screen goes straight in
     }
@@ -219,6 +219,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             f.getContainingLocation().removeEntity(f);
             to.addEntity(f);
             s.setCurrentLocation(to);
+            if (awake.add(where.location)) MapCopy.wake(to);
             jumped = true;
         }
         missing = "";
@@ -236,10 +237,11 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     private void leave(String why, int word) {
         if (leaving) return;
         leaving = true;
+        inBattle = false;
         if (word >= 0) {
             MapJoin.cancel();
             MapJoin.tell(word, why);
-            if (battleOn && ClientLink.get().getConn() != null) ClientLink.get().getConn().send(Msg.SYNC_REQ, Msg.EMPTY); // the lobby hears of the battle afresh
+            if (battle.on && ClientLink.get().getConn() != null) ClientLink.get().getConn().send(Msg.SYNC_REQ, Msg.EMPTY); // the lobby hears of the battle afresh
         }
         if (!why.isEmpty()) MapJoin.say(why, word == MapShare.STOP ? Panel.DIM : Panel.WARN);
         Global.getLogger(MapScreen.class).info("Wingman map: leaving the host's map" + (why.isEmpty() ? "" : ": " + why));
@@ -250,9 +252,9 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
 
     private void act(String id) {
         Widgets.click();
-        if (id.equals("leave")) { WingmanTitlePlugin.leftOnPurpose = battleOn; leave("You left the host's map.", MapShare.STOP); }
-        else if (id.equals("battle")) joinAt = 1;
-        else if (id.equals("wait")) { joinAt = 0; WingmanTitlePlugin.leftOnPurpose = true; }
+        if (id.equals("leave")) { WingmanTitlePlugin.leftOnPurpose = battle.on; leave("You left the host's map.", MapShare.STOP); }
+        else if (id.equals("battle")) battle.joinAt = 1;
+        else if (id.equals("wait")) { battle.joinAt = 0; WingmanTitlePlugin.leftOnPurpose = true; }
         else if (id.equals("fresh")) { if (MapJoin.asking) { MapJoin.cancel(); MapJoin.say("", Panel.DIM); } else MapJoin.ask(); }
     }
 
@@ -271,7 +273,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
                 if (window && k != 1 && k != 63 && k != 67) continue; // (never Esc, F5, F9: the menu, quicksave, quickload)
                 if (e.isKeyDownEvent() && k == 1 && !window) {
                     long now = System.currentTimeMillis();
-                    if (joinAt != 0) act("wait");
+                    if (battle.joinAt != 0) act("wait");
                     else if (now - escAt < 4000) act("leave");
                     else escAt = now;
                 }
@@ -311,8 +313,8 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         if (st != ClientLink.State.CONNECTED) {
             line = "The link to the host dropped. Reconnecting...";
             c = Panel.WARN;
-        } else if (battleOn) {
-            line = joinAt > now ? hostName + "'s battle has begun. Joining it in " + Math.max(1, (joinAt - now + 999) / 1000) + "..." : hostName + " is in a battle.";
+        } else if (battle.on) {
+            line = battle.joinAt > now ? hostName + "'s battle has begun. Joining it in " + Math.max(1, (battle.joinAt - now + 999) / 1000) + "..." : hostName + " is in a battle.";
             c = Panel.GOOD;
         } else if (!missing.isEmpty()) {
             line = hostName + " is somewhere this copy doesn't have. REFRESH fetches the map again.";
@@ -327,7 +329,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
 
         float in = W - 24f, headH = Style.lineHeight(Style.SMALL_FONT) + 16f, bh = 30f;
         float lineH = Style.height(line, body, in), smallH = Style.height(small, Style.SMALL_FONT, in);
-        float h = headH + 8f + lineH + 6f + smallH + 12f + (battleOn ? bh + 8f : 0f) + bh + 10f + Style.lineHeight(Style.SMALL_FONT) + 8f;
+        float h = headH + 8f + lineH + 6f + smallH + 12f + (battle.on ? bh + 8f : 0f) + bh + 10f + Style.lineHeight(Style.SMALL_FONT) + 8f;
         float x = Style.sw() - W - 10f, top = Style.sh() - 10f, y = top - h;
         hits.clear();
         hits.add(x, y, W, h, "");
@@ -340,8 +342,8 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         ty -= lineH + 6f;
         Style.text(small, Style.SMALL_FONT, MapJoin.asking ? Style.TEXT : Style.DIM, x + 12f, ty, in);
         ty -= smallH + 12f;
-        if (battleOn) {
-            boolean soon = joinAt > now;
+        if (battle.on) {
+            boolean soon = battle.joinAt > now;
             float bw = soon ? (in - 8f) / 2f : in;
             button(x + 12f, ty - bh, bw, bh, "JOIN THE BATTLE", Panel.GOOD, "battle");
             if (soon) button(x + 12f + bw + 8f, ty - bh, bw, bh, "NOT THIS ONE", Panel.WARN, "wait");

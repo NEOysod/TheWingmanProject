@@ -145,13 +145,24 @@ final class MapJoin {
      */
     static boolean title(boolean connected, boolean battleFirst) {
         if (opening()) return true;
+        if (MapScreen.inBattle) { // out of a battle by the game's own Exit: not taken back in, and the lobby hears of it afresh
+            MapScreen.inBattle = false;
+            cancel();
+            tell(MapShare.STOP, "");
+            if (connected) {
+                WingmanTitlePlugin.leftOnPurpose = true;
+                ClientLink.get().getConn().send(Msg.SYNC_REQ, Msg.EMPTY);
+            }
+            say("You left the battle and the host's map.", Panel.DIM);
+        }
         if (MapCopy.isCopy() && !dropFailed) { panel(false); return true; } // back from the map: the copy goes first
         if (!connected) {
             if (asking || ready != null) { asking = false; ready = null; MapShare.incoming.clear(); say("", Panel.DIM); }
             agreeing = false;
             return false;
         }
-        MapShare.incoming.takeEnded();
+        String over = MapShare.incoming.takeEnded();
+        if (over != null && asking) { cancel(); say(over.isEmpty() ? "The host can't share their map now." : over, Panel.WARN); }
         if (follow() && !battleFirst) { panel(true); return true; }
         return false;
     }

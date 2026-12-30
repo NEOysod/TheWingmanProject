@@ -9,6 +9,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -20,6 +21,8 @@ import java.util.zip.GZIPOutputStream;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.ModPlugin;
 import com.fs.starfarer.api.campaign.CampaignFleetAPI;
+import com.fs.starfarer.api.campaign.LocationAPI;
+import com.fs.starfarer.api.campaign.SectorEntityToken;
 import com.fs.starfarer.api.campaign.StarSystemAPI;
 import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.impl.campaign.CoreLifecyclePluginImpl;
@@ -488,6 +491,24 @@ final class MapCopy {
             if (strict != null && !strict.refused.isEmpty()) return "it holds something the safety list doesn't allow (" + shortName(strict.refused.iterator().next()) + ")";
             return t instanceof OutOfMemoryError ? "there wasn't enough memory" : "the game couldn't read it (see starsector.log)";
         } finally { Global.LOADING_SAVE = false; }
+    }
+
+    /**
+     * A place's first moment: planets, fleets and the like set up what they look like the first time they run, which in
+     * a paused copy never comes, so they would not be drawn. Called once for each place come to after opening.
+     */
+    static void wake(LocationAPI place) {
+        try {
+            Class<?> tick = cls(TICK);
+            Object none = MethodHandles.publicLookup().findConstructor(tick, MethodType.methodType(void.class)).invoke();
+            MethodHandles.publicLookup().findVirtual(BaseLocation.class, "advanceEvenIfPaused", MethodType.methodType(void.class, float.class, tick)).invoke((BaseLocation) place, 1f, none);
+        } catch (Throwable t) { Global.getLogger(MapCopy.class).warn("Wingman map: fleets may not show in " + place.getId(), t); }
+        int failed = 0;
+        for (SectorEntityToken e : new ArrayList<SectorEntityToken>(place.getAllEntities())) {
+            if (e instanceof CampaignFleetAPI) continue;
+            try { e.advance(0f); }
+            catch (Throwable t) { if (failed++ == 0) Global.getLogger(MapCopy.class).warn("Wingman map: " + e.getId() + " may not show in " + place.getId(), t); }
+        }
     }
 
     private static String shortName(String cls) { return cls.length() > 60 ? cls.substring(0, 60) : cls; }

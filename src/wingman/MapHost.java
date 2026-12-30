@@ -68,6 +68,7 @@ final class MapHost {
             p.mapWords.clear();
         }
         if (guests.isEmpty()) return;
+        if (!cfg.mapShare) { over("The host stopped sharing their map."); return; }
         Set<Integer> here = new HashSet<Integer>();
         for (HostSession.Player p : players) here.add(p.id);
         guests.keySet().retainAll(here);
@@ -92,7 +93,7 @@ final class MapHost {
     private static void hear(HostSession.Player p, int word, String why, WingmanConfig cfg) {
         Guest g = guests.get(p.id);
         if (word == MapShare.ASK) {
-            String no = refusal(p, cfg);
+            String no = refusal(p, WingmanConfig.load()); // (the settings as of now, not of a few seconds ago)
             if (no != null) { answer(p, MapShare.NO, no); return; }
             if (g == null) { g = new Guest(); guests.put(p.id, g); }
             g.waiting = true;

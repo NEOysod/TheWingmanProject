@@ -97,6 +97,20 @@ public class MapTest {
         in.take(Msg.MAP_STATE, new byte[] { 1 });
         check(in.takeWhere() == null, "receiving: garbled messages are passed over");
 
+        // ---- counted into the host's battle ----
+        MapBattle b1 = new MapBattle();
+        b1.roster(1);
+        check(b1.on && b1.joinAt == 0, "battle: the roster alone starts no countdown");
+        b1.battlefield(1000, true);
+        check(b1.joinAt == 1000 + MapBattle.COUNT_MS, "battle: counted in though the roster came first");
+        b1.joinAt = 0;
+        b1.battlefield(2000, true);
+        check(b1.joinAt == 0, "battle: the same battle isn't counted twice");
+        b1.over();
+        check(!b1.on, "battle: over");
+        b1.battlefield(9000, false);
+        check(b1.on && b1.joinAt == 0, "battle: with auto-join off, only the button");
+
         // ---- folder names left out ----
         String home = "C:\\Users\\Bob", game = "C:\\Users\\Bob\\Games\\Starsector";
         String text = "<a>C:\\Users\\Bob\\Games\\Starsector\\mods\\X</a><b>c:/users/bob/stuff</b><c>C:\\Users\\Alice</c>C:\\Users\\Bo";
