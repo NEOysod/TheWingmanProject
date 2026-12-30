@@ -12,7 +12,7 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   campaign means trusting them. Only the host's fleet moves for now: planets, other fleets and the date stay as they
   were until REFRESH, and the report, chat and ship choice are still in the lobby on the title screen. Use it only on
   your own network or over a VPN: Wingman's connection isn't encrypted yet. Tried with two games on
-  one PC, without other mods; not yet with other mods or over the internet.
+  one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
 - **Station and multi-section ship parts match the host's** (AoTD's Star Citadel, any station, modular ships). When a
   section dies the game rolls dice for it to break off, and an armed one takes the armour plates touching it along.
   Every PC rolled its own, so sections were gone on one screen and in place on another. Now only the host rolls;
