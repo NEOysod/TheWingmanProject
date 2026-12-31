@@ -146,7 +146,8 @@ final class LobbyScreen {
             // Header: what this is and the pages, then a line on where the host is and who is here. LunaLib draws
             // its own buttons in the top-left corner of the title screen (over anything there): the header starts
             // to their right, and the content below them.
-            float hx = m + lunaCorner();
+            float corner = v.onMap ? 0f : lunaCorner();
+            float hx = m + corner;
             float top = sh - m;
             float titleH = Style.lineHeight(BIG);
             text("CO-OP LOBBY", BIG, TITLE, hx, top, 400f);
@@ -181,7 +182,7 @@ final class LobbyScreen {
                 y = Math.min(y, by - 4f);
             }
             y -= 10f;
-            if (lunaCorner() > 0f) y = Math.min(y, sh * 0.975f - LUNA_BUTTONS_H / Style.u() - 8f);
+            if (corner > 0f) y = Math.min(y, sh * 0.975f - LUNA_BUTTONS_H / Style.u() - 8f);
             fill(m, y, sw - 2 * m, 1f, LINE);
             float contentTop = y - 14f;
 

@@ -198,6 +198,7 @@ final class MapFollow {
                 if (e == null) {
                     if (!t.custom || !t.seen) continue;
                     e = make(here, t);
+                    if (e == null && !shows(t.type)) continue;
                     if (e == null) { Mark m = new Mark(t.name); m.x = t.x; m.y = t.y; thingMarks.add(m); continue; }
                 }
                 if (t.orbits && e.getOrbit() != null) {
@@ -219,6 +220,14 @@ final class MapFollow {
         }
         if (packed >= 0) try { here.updateAllOrbits(); } catch (Throwable t) { complain("orbits", t); }
         planets(here);
+    }
+
+    /** A player gets to see something of this kind. Mods keep helpers of theirs on the map that nobody is meant to see: no mark for those. */
+    private static boolean shows(String type) {
+        try {
+            com.fs.starfarer.api.campaign.CustomEntitySpecAPI s = Global.getSettings().getCustomEntitySpec(type);
+            return s == null || s.isShowInCampaign() && (s.isShowIconOnMap() || s.isShowNameOnMap() || s.isRenderCircleIndicator());
+        } catch (Throwable t) { return true; }
     }
 
     /**
