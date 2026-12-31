@@ -300,7 +300,7 @@ public final class HostSession {
     private void acceptFrom(final RawIO.Listener server, String name) {
         Thread t = new Thread(new Runnable() {
             public void run() {
-                try { Crypt.check(); } catch (IOException e) { acceptError = e.getMessage(); return; } // (never without encryption)
+                try { Crypt.check(); } catch (IOException e) { cannotAccept(server, e.getMessage()); return; } // (never without encryption)
                 while (!server.isClosed()) {
                     try {
                         RawIO io = server.accept();
@@ -311,7 +311,7 @@ public final class HostSession {
                     } catch (IOException e) {
                         if (server.isClosed()) return;
                     } catch (RuntimeException e) {
-                        acceptError = String.valueOf(e); // e.g. the game's sandbox refusing a class
+                        cannotAccept(server, String.valueOf(e)); // e.g. the game's sandbox refusing a class
                         return;
                     }
                 }
@@ -320,6 +320,22 @@ public final class HostSession {
         t.setDaemon(true);
         t.start();
     }
+
+    /**
+     * Nobody can be let in (the game refuses the encryption, say): the listener closes, so joiners hear so at once
+     * instead of waiting for an answer, and the host is told, on the campaign map too (pump), where nothing else
+     * looks at acceptError.
+     */
+    void cannotAccept(RawIO.Listener server, String why) {
+        acceptError = why;
+        server.close();
+        synchronized (doorEvents) {
+            if (doorShut) return; // (TCP and UDP each have a listener: said once)
+            doorShut = true;
+        }
+        doorEvents.add("Friends can't connect to you: " + why + ".");
+    }
+    private boolean doorShut;
 
     // ---- Guard rails at the door ----
     // Connections that haven't been let in yet are capped, in all and per PC, and checked when the next one
@@ -360,6 +376,26 @@ public final class HostSession {
         return i > 0 ? r.substring(0, i) : r;
     }
 
+    /**
+     * Whom a wrong password counts against. An IPv4 address, or for IPv6 the first 56 bits: a home gets at least that
+     * many addresses to itself and a PC can take a new one for every try, so counting each apart would be no limit.
+     * Virtual LANs (IPv4, or fd...) give each PC one address of its own, and Teredo's (2001:0:) first
+     * bits are a server's that strangers share: those count whole.
+     */
+    static String guesser(String remote) {
+        String h = hostPart(remote);
+        h = h.substring(h.lastIndexOf('/') + 1).replace("[", "").replace("]", "");
+        String[] g = h.split(":", -1); // (Java writes all eight groups out)
+        if (g.length != 8) return h;
+        try {
+            int first = Integer.parseInt(g[0], 16), second = Integer.parseInt(g[1], 16);
+            if ((first & 0xE000) != 0x2000 || (first == 0x2001 && second == 0)) return h;
+            return g[0] + ":" + g[1] + ":" + g[2] + ":" + Integer.toHexString(Integer.parseInt(g[3], 16) >>> 8);
+        } catch (NumberFormatException e) {
+            return h;
+        }
+    }
+
     /** Wrong passwords per PC: after a few, that PC must wait before trying again. */
     static final int PASSWORD_TRIES = 3;
     static final long PASSWORD_WAIT_MS = 30000;
@@ -381,7 +417,7 @@ public final class HostSession {
         public byte[] codeSecret() { return codeSecret; }
 
         public synchronized int mustWait(String remote) {
-            long[] w = wrongPasswords.get(hostPart(remote));
+            long[] w = wrongPasswords.get(guesser(remote));
             if (w == null || w[0] < PASSWORD_TRIES) return 0;
             long waited = System.currentTimeMillis() - w[1];
             if (waited < PASSWORD_WAIT_MS) return (int) ((PASSWORD_WAIT_MS - waited) / 1000 + 1);
@@ -391,15 +427,24 @@ public final class HostSession {
 
         public synchronized void wrong(String remote, boolean noneGiven) {
             if (!noneGiven) { // (an empty box is a forgotten password, not a guess)
-                long[] w = wrongPasswords.get(hostPart(remote));
-                if (w == null) { w = new long[2]; wrongPasswords.put(hostPart(remote), w); }
+                long[] w = wrongPasswords.get(guesser(remote));
+                if (w == null) { forgetOld(); w = new long[2]; wrongPasswords.put(guesser(remote), w); }
                 w[0]++;
                 w[1] = System.currentTimeMillis();
             }
             if (doorEvents.size() < 10) doorEvents.add("Someone trying to join was refused: " + (noneGiven ? "no password given." : "wrong password or join code."));
         }
 
-        public synchronized void right(String remote) { wrongPasswords.remove(hostPart(remote)); }
+        /** Tries from long ago are dropped, so that a flood of addresses can't pile up here. */
+        private void forgetOld() {
+            long now = System.currentTimeMillis();
+            if (wrongPasswords.size() < 200 || now - forgotAt < 10000) return;
+            forgotAt = now;
+            for (Iterator<long[]> it = wrongPasswords.values().iterator(); it.hasNext();) if (now - it.next()[1] > 2 * PASSWORD_WAIT_MS) it.remove();
+        }
+        private long forgotAt;
+
+        public synchronized void right(String remote) { wrongPasswords.remove(guesser(remote)); }
     };
 
     /**

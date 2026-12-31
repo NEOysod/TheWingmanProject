@@ -5,6 +5,8 @@ import java.util.List;
 
 import com.fs.starfarer.api.input.InputEventAPI;
 
+import wingman.net.JoinCode;
+
 /**
  * The two text boxes of the join screen (host address, player name) and the typing that goes into them.
  * Used on the title screen's Co-op panel and on the join screen inside the join mission.
@@ -55,9 +57,18 @@ final class JoinForm {
         saved.save();
     }
 
+    /** What the address box shows: a join code works like a password, so it is not spelled out (a stream, a screenshot). */
+    static String shown(String address) {
+        if (!JoinCode.looksLikeCode(address)) return address;
+        return "(join code, " + address.trim().length() + " characters" + (JoinCode.decode(address) == null ? ", not right yet" : "") + ")";
+    }
+
+    /** The host in a sentence: the address, or for a join code just that. */
+    static String place(String address) { return JoinCode.looksLikeCode(address) ? "the host by join code" : address; }
+
     void lines(List<String> lines, List<Color> colors, boolean busy) {
         boolean blink = (System.currentTimeMillis() / 400) % 2 == 0;
-        lines.add("Host address:   " + address + (field == 0 && blink && !busy ? "_" : ""));
+        lines.add("Host address:   " + shown(address.toString()) + (field == 0 && blink && !busy ? "_" : ""));
         colors.add(field == 0 ? Panel.TEXT : Panel.DIM);
         lines.add("Your name:       " + name + (field == 1 && blink && !busy ? "_" : ""));
         colors.add(field == 1 ? Panel.TEXT : Panel.DIM);
@@ -66,7 +77,7 @@ final class JoinForm {
         lines.add("Password:          " + (password.length() == 0 && field != 2 ? "(only if the host set one)" : dots.toString())
                 + (field == 2 && blink && !busy ? "_" : ""));
         colors.add(field == 2 ? Panel.TEXT : Panel.DIM);
-        lines.add(busy ? "Connecting to " + address + " ..." : status.isEmpty()
+        lines.add(busy ? "Connecting to " + place(address.toString()) + " ..." : status.isEmpty()
                 ? "Type the address your host reads out (for Radmin it starts with 26). Add :port only if the host changed it." : status);
         colors.add(busy ? Panel.GOOD : status.isEmpty() ? Panel.DIM : statusColor);
     }
@@ -75,12 +86,12 @@ final class JoinForm {
     void doc(Panel.Doc d, boolean busy) {
         boolean blink = (System.currentTimeMillis() / 400) % 2 == 0;
         String cursor = blink && !busy ? "_" : "";
-        d.field("Host address", address + (field == 0 ? cursor : ""), field == 0, true);
+        d.field("Host address", shown(address.toString()) + (field == 0 ? cursor : ""), field == 0, true);
         d.field("Your name", name + (field == 1 ? cursor : ""), field == 1, true);
         StringBuilder dots = new StringBuilder();
         for (int i = 0; i < password.length(); i++) dots.append('*');
         d.field("Password", (password.length() == 0 && field != 2 ? "only if the host set one" : dots.toString()) + (field == 2 ? cursor : ""), field == 2, true);
-        if (busy) d.callout(wingman.net.JoinCode.looksLikeCode(address.toString()) ? "Connecting by the host's join code ..." : "Connecting to " + address + " ...", Panel.GOOD);
+        if (busy) d.callout("Connecting to " + place(address.toString()) + " ...", Panel.GOOD);
         else if (!status.isEmpty()) d.callout(status, statusColor);
         else d.line("The address your host reads out (for Radmin it starts with 26), or the host's join code (WM...). Ctrl+V pastes. Add :port only if the host changed it.", Panel.DIM);
     }

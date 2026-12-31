@@ -13,6 +13,18 @@ Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds can't
   good after you restart the game. Typing a password for a game that has none is now refused, not ignored. Connecting
   takes two more round trips; playing is as quick as before (a few microseconds a packet, 24 bytes more each).
   It uses Java's own encryption, no added libraries.
+- **NEW CODE: turn off a join code that got into the wrong hands.** In the CO-OP panel on the map, next to COPY JOIN
+  CODE. It asks once more, then makes a new code, copies it, and the old one stops working. Whoever is already playing
+  stays, but needs the new code if they drop out and come back.
+- **Join codes are not shown on screen any more.** A code works like a password, so the joiner's address box says
+  "(join code, 42 characters)" instead of the code itself, and "not right yet" while it is mistyped or cut off. Safe
+  to stream. Addresses are shown as before.
+- **Wrong passwords: changing address no longer gives more tries.** Three wrong ones, then 30 seconds between tries,
+  was counted per address, and one home has a huge number of IPv6 addresses. A home's now count as one. Two friends
+  in one home share the count, as they already did over IPv4. Someone with many IPv4 addresses still gets more tries:
+  use a password that can't be guessed.
+- **If the encryption can't start, the host is told on the campaign map.** It used to say friends could connect and
+  nobody could. Joiners are now turned away at once instead of waiting.
 - **Test, off by default: ride along on the host's campaign map.** The host turns on "Test: friends can see my
   campaign map", the friend turns on "Test: offer me the host's campaign map". The lobby then has a SEE THE MAP
   button: the friend's game gets a copy of the host's whole campaign, follows the host's fleet on it, goes into
@@ -20,10 +32,10 @@ Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds can't
   the map while it is packed. The copy is never saved. Friends are asked once per host, because opening someone's
   campaign means trusting them. It needs a join password, or a join by a code from
   this build: that proves the campaign really comes from the host. Tried with two games on one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
-- **The host's map keeps moving (test, not yet tried in a real game).** Planets, the date and the fleets the host can
+- **The host's map keeps moving (test).** Planets, the date and the fleets the host can
   see now follow the host's game, whichever mod they come from. Something new that a friend's game can't make by
   itself is shown as a mark with its name. Markets, missions, and terrain such as new debris still need REFRESH.
-- **The lobby on the host's map (test, not yet tried in a real game).** LOBBY (or L) opens it over the map: pick and
+- **The lobby on the host's map (test).** LOBBY (or L) opens it over the map: pick and
   refit a ship, chat, level up your officer, read the last battle. After a battle the report opens by itself, so you
   don't need the title screen between battles. The game's own refit screen still opens only from the title screen.
 - **Your saves are checked after the host's map (test).** Wingman notes your list of saves and where Continue points

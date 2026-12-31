@@ -96,7 +96,8 @@ connect timeout) if they load, else NIO channels (`ChannelIO`), which use no `ja
 
 `SecureIO` is a `RawIO` laid over the real one (TCP or `ReliableUdp`), under `Conn`; there is no switch to turn it
 off. Only the JDK's own classes are used (`javax.crypto`, `java.security`, `BigInteger`; the sandbox allows them).
-`Crypt.check()` runs before the host accepts anyone: refused, the host doesn't open (`acceptError`).
+`Crypt.check()` runs before the host accepts anyone: refused, the listener closes and
+`cannotAccept` tells the host through `pump()` (the campaign map) and `acceptError` (the battle).
 
 - **Opening** (byte layout in `SecureIO`): joiner sends magic, protocol, flags (password typed, by code), a random
   number and a public value; host answers with its own number and public value; joiner sends its proof; host checks it,
@@ -185,7 +186,8 @@ host frame.
   in, 4 from one address; each arrival sweeps out closed ones and ones silent for 5 s. Works where `pump()`
   doesn't run (the campaign map).
 - **Handshake order:** the encrypted opening (4.1b), which asks for the password: lockout (3 wrong passwords or
-  codes from one address → 30 s between tries; cleared on success), then the proof. After it, the first message must
+  codes from one address → 30 s between tries; cleared on success; public IPv6 counts by its first 56 bits, one
+  home, see `guesser`; there is no limit over all addresses, which would let a stranger lock friends out), then the proof. After it, the first message must
   be `HELLO`; protocol version; game build; ban (names kicked
   this session); mod list (`ModList.differences`, up to 10 lines); reconnect replacement; player cap (host
   counts as one). Rejections send `REJECT` and close after 500 ms.
@@ -1780,7 +1782,7 @@ Adding a setting: a row in `ITEMS` and the field, `fromFile`, `get` and `set` in
 **Files in `saves/common`** (the game adds `.data`): `wingman_settings` (in-game changes), `wingman_join` (address,
 name, password), `wingman_seen` (how-to shown), `wingman_ship` (last ship), `wingman_systems` (system and objective
 safety list), `wingman_compat` (report evidence), `wingman_movers` (ship systems learned to jump or burst),
-`wingman_ui_state` (panels minimized or not). Passwords are stored as plain text. `wingman_code_secret` is the secret in this PC's join codes.
+`wingman_ui_state` (panels minimized or not). Passwords are stored as plain text. `wingman_code_secret` is the secret in this PC's join codes (NEW CODE replaces it: `CodeSecret.renew`). `JoinForm.shown` keeps codes off the screen.
 
 **Diagnostics** (detailed log on): `NetStats` (bytes per message type, before and after compression, every 30 s),
 `Prof` (time per part of the frame, host and joiner), and the `Wingman` lines named throughout this document.
