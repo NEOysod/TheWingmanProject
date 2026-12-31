@@ -3,14 +3,18 @@ package wingman;
 import java.awt.Color;
 import java.util.List;
 
+import org.lwjgl.opengl.GL11;
+
 import com.fs.starfarer.api.EveryFrameScript;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.CampaignFleetAPI;
 import com.fs.starfarer.api.campaign.CampaignUIAPI;
+import com.fs.starfarer.api.campaign.CustomEntitySpecAPI;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
 import com.fs.starfarer.api.campaign.LocationAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
+import com.fs.starfarer.api.campaign.SectorEntityToken;
 import com.fs.starfarer.api.campaign.listeners.CampaignInputListener;
 import com.fs.starfarer.api.campaign.listeners.CampaignUIRenderingListener;
 import com.fs.starfarer.api.combat.ViewportAPI;
@@ -20,6 +24,7 @@ import wingman.net.BattleInfo;
 import wingman.net.ClientLink;
 import wingman.net.Conn;
 import wingman.net.HostSession;
+import wingman.net.MapLive;
 import wingman.net.MapShare;
 import wingman.net.Msg;
 import wingman.net.Roster;
@@ -42,6 +47,9 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     private MapShare.Where where;
     private long lastFrame;
     private String missing = "";
+    private final MapFollow follow = new MapFollow(MapCopy.seconds);
+    /** The date the copy was made on: its clock goes on with the host's. */
+    private long copied;
 
     // the host's battle, and the way into it
     private final MapBattle battle = new MapBattle();
@@ -50,6 +58,10 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     /** The places that have had their first moment (see MapCopy.wake); the first we are in had it on opening. */
     private final java.util.Set<String> awake = new java.util.HashSet<String>();
     private String hostName = "The host";
+
+    /** The lobby over the map (L, or its button). */
+    private final MapLobby lobby = new MapLobby();
+    private boolean wasDown;
 
     // leaving, and rejoining after a drop
     private boolean leaving;
@@ -60,8 +72,10 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     private long dialogsSince;
 
     static void install() throws Throwable {
+        MapLive.inbox.clear(); // (all of it is told again once we say the map is open)
         MapScreen m = new MapScreen();
         SectorAPI s = Global.getSector();
+        m.copied = s.getClock().getTimestamp();
         s.addTransientScript(m);
         s.getListenerManager().addListener(m, true);
     }
@@ -101,7 +115,6 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             WingmanTitlePlugin.hostBattleOver = false;
             WingmanTitlePlugin.leftOnPurpose = false;
             battle.over();
-            MapJoin.say("The report of the battle is in the lobby. REFRESH brings this map up to date.", Panel.DIM);
         }
 
         ClientLink link = ClientLink.get();
@@ -110,6 +123,8 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         Conn c = link.getConn();
         if (c != told) { told = c; MapJoin.tell(MapShare.OPENED, MapCopy.id); }
         messages(c, now);
+        lobby.step();
+        if (lobby.join) { lobby.join = false; if (battle.on) battle.joinAt = 1; }
         if (WingmanTitlePlugin.rejoinRequested) { // out of a battle with the wrong battlefield: straight back in
             WingmanTitlePlugin.rejoinRequested = false;
             battle.on = true;
@@ -158,7 +173,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         return false;
     }
 
-    /** What the host says while we are on the map. The rest of the lobby is on the title screen for now. */
+    /** What the host says while we are on the map. */
     private void messages(Conn c, long now) throws Exception {
         Conn.Packet p;
         int read = 0;
@@ -172,6 +187,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             else if (p.type == Msg.WISH_LIST) WishView.onList(p.data);
             else if (p.type == Msg.BATTLE_INFO) {
                 JoinSetup.remember(BattleInfo.decode(p.data));
+                lobby.onBattle();
                 battle.battlefield(now, cfg.autoJoin && !WingmanTitlePlugin.leftOnPurpose);
             } else if (p.type == Msg.BATTLE_END) {
                 JoinSetup.battleOver();
@@ -183,7 +199,8 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
                 Roster.Member mine = r.pickOf(HostSession.cleanName(cfg.playerName));
                 JoinSetup.lobbyPick = mine == null ? null : new String[] { mine.shipName, mine.hullName };
                 battle.roster(r.hostState);
-            }
+                lobby.onRoster(r, cfg);
+            } else lobby.message(c, p);
         }
     }
 
@@ -191,6 +208,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
 
     private void joinBattle() {
         battle.joinAt = 0;
+        lobby.close();
         WingmanTitlePlugin.leftOnPurpose = false;
         String problem;
         try { problem = TitleLauncher.startFromMap("wingman_join"); }
@@ -224,11 +242,11 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         }
         missing = "";
         float dx = where.x - f.getLocation().x, dy = where.y - f.getLocation().y;
-        float part = jumped || dx * dx + dy * dy > 1500f * 1500f ? 1f : Math.min(1f, dt * 12f);
+        boolean put = jumped || dx * dx + dy * dy > 1500f * 1500f;
+        float part = put ? 1f : MapFollow.part(dt);
         f.setLocation(f.getLocation().x + dx * part, f.getLocation().y + dy * part);
-        f.setVelocity(0f, 0f);
-        f.setMoveDestination(f.getLocation().x, f.getLocation().y);
         f.setFacing(where.facing);
+        follow.frame(s, f, f.getContainingLocation(), where.date, dt, jumped, !where.paused);
     }
 
     // ---- leaving ----
@@ -238,6 +256,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         if (leaving) return;
         leaving = true;
         inBattle = false;
+        lobby.close();
         if (word >= 0) {
             MapJoin.cancel();
             MapJoin.tell(word, why);
@@ -253,6 +272,7 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     private void act(String id) {
         Widgets.click();
         if (id.equals("leave")) { WingmanTitlePlugin.leftOnPurpose = battle.on; leave("You left the host's map.", MapShare.STOP); }
+        else if (id.equals("lobby")) lobby.show(LobbyScreen.FLEET);
         else if (id.equals("battle")) battle.joinAt = 1;
         else if (id.equals("wait")) { battle.joinAt = 0; WingmanTitlePlugin.leftOnPurpose = true; }
         else if (id.equals("fresh")) { if (MapJoin.asking) { MapJoin.cancel(); MapJoin.say("", Panel.DIM); } else MapJoin.ask(); }
@@ -268,15 +288,18 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         try { window = Global.getSector().getCampaignUI().isShowingDialog(); } catch (Throwable t) { /* none */ }
         for (InputEventAPI e : events) {
             if (e.isConsumed()) continue;
+            if (!window && lobby.open && !broken) { lobby.input(e, cfg, battle.on); if (!e.isMouseMoveEvent()) e.consume(); continue; }
+            if (e.isMouseScrollEvent() && !window && ChatBox.joiner.wheel(Style.mx(), Style.my(), e.getEventValue())) { e.consume(); continue; }
             if (e.isKeyboardEvent()) {
                 int k = e.getEventValue();
+                if (!window && e.isKeyDownEvent() && ChatBox.joiner.key(k, e.getEventChar(), e.isCtrlDown(), e.isShiftDown(), e.isAltDown())) { e.consume(); continue; }
                 if (window && k != 1 && k != 63 && k != 67) continue; // (never Esc, F5, F9: the menu, quicksave, quickload)
                 if (e.isKeyDownEvent() && k == 1 && !window) {
                     long now = System.currentTimeMillis();
                     if (battle.joinAt != 0) act("wait");
                     else if (now - escAt < 4000) act("leave");
                     else escAt = now;
-                }
+                } else if (e.isKeyDownEvent() && k == 38 && !window) act("lobby"); // L
                 e.consume();
             } else if (!window && (e.isMouseDownEvent() || e.isMouseUpEvent())) e.consume();
         }
@@ -294,9 +317,21 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         if (broken || leaving || !MapCopy.isCopy() || Global.getCurrentState() != GameState.CAMPAIGN) return;
         boolean pushed = Style.push();
         try {
+            boolean down = org.lwjgl.input.Mouse.isButtonDown(0), click = down && !wasDown;
+            wasDown = down;
+            if (lobby.open) {
+                hits.clear();
+                Object[] l = line(System.currentTimeMillis());
+                lobby.draw(click, (String) l[0], (Color) l[1], cfg, battle.on);
+                return;
+            }
             String id = hits.clicked();
             if (id != null) act(id);
-            if (!leaving) draw();
+            if (click) {
+                String chat = ChatBox.joiner.at(Style.mx(), Style.my());
+                if (chat != null) ChatBox.joiner.click(chat); else ChatBox.joiner.typing = false;
+            }
+            if (!leaving && !lobby.open) { marks(viewport); draw(); }
         } catch (Throwable t) {
             Style.forget();
             hits.clear();
@@ -305,9 +340,54 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     }
     private int drawFailures;
 
-    private void draw() {
-        long now = System.currentTimeMillis();
-        String body = Style.body(), title = hostName.toUpperCase() + "'S MAP", line, small = "";
+    /** What the host sees that could not be made here: a mark and its name where it is. */
+    private void marks(ViewportAPI view) {
+        float u = Style.u(), h = Style.lineHeight(Style.SMALL_FONT);
+        for (CampaignFleetAPI f : Global.getSector().getCurrentLocation().getFleets()) { // the rings round fleets are part of the hidden interface
+            if (f.isHidden()) continue;
+            float lit = f.getSensorFaderBrightness() * f.getSensorContactFaderBrightness();
+            if (f.isPlayerFleet()) lit = 1f;
+            if (lit < 0.05f) continue;
+            float x = view.convertWorldXtoScreenX(f.getLocation().x) / u, y = view.convertWorldYtoScreenY(f.getLocation().y) / u;
+            float r = view.convertWorldXtoScreenX(f.getLocation().x + f.getRadius()) / u - x;
+            if (x < -r || y < -r || x > Style.sw() + r || y > Style.sh() + r) continue;
+            ring(x, y, r, Style.alpha(f.getFaction().getColor(), Math.round(150 * lit)));
+        }
+        for (SectorEntityToken e : Global.getSector().getCurrentLocation().getCustomEntities()) { // and those round stations and the like
+            CustomEntitySpecAPI s = e.getCustomEntitySpec();
+            if (s == null || !s.isShowInCampaign() || !s.isRenderCircleIndicator()) continue;
+            float lit = e.hasSensorProfile() ? e.getSensorFaderBrightness() * e.getSensorContactFaderBrightness() : 1f;
+            if (lit < 0.05f) continue;
+            float x = view.convertWorldXtoScreenX(e.getLocation().x) / u, y = view.convertWorldYtoScreenY(e.getLocation().y) / u;
+            float r = view.convertWorldXtoScreenX(e.getLocation().x + e.getRadius()) / u - x;
+            if (x < -r || y < -r || x > Style.sw() + r || y > Style.sh() + r) continue;
+            ring(x, y, r, Style.alpha(e.getFaction().getColor(), Math.round(150 * lit)));
+        }
+        for (MapFollow.Mark m : follow.marks()) {
+            float x = view.convertWorldXtoScreenX(m.x) / u, y = view.convertWorldYtoScreenY(m.y) / u;
+            if (x < -50f || y < -50f || x > Style.sw() + 50f || y > Style.sh() + 50f) continue;
+            Style.outline(x - 6f, y - 6f, 12f, 12f, Panel.WARN);
+            Style.text(m.name.isEmpty() ? "Unknown" : m.name, Style.SMALL_FONT, Panel.WARN, x + 11f, y + h / 2f, 260f);
+        }
+    }
+
+    private static void ring(float x, float y, float r, Color c) {
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_LINE_BIT);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glLineWidth(1.5f);
+        GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, c.getAlpha() / 255f);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
+        for (int i = 0; i < 40; i++) GL11.glVertex2f(x + r * (float) Math.cos(i * Math.PI / 20), y + r * (float) Math.sin(i * Math.PI / 20));
+        GL11.glEnd();
+        GL11.glPopAttrib();
+    }
+
+    /** What the host is doing, in a line, and its colour. */
+    private Object[] line(long now) {
+        String line;
         Color c = Panel.TEXT;
         ClientLink.State st = ClientLink.get().getState();
         if (st != ClientLink.State.CONNECTED) {
@@ -320,16 +400,25 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             line = hostName + " is somewhere this copy doesn't have. REFRESH fetches the map again.";
             c = Panel.WARN;
         } else line = where == null || where.doing.isEmpty() ? "Riding along with " + hostName + "." : hostName + " is " + where.doing + ".";
+        return new Object[] { line, c };
+    }
+
+    private void draw() {
+        long now = System.currentTimeMillis();
+        String body = Style.body(), title = hostName.toUpperCase() + "'S MAP", small;
+        Object[] l = line(now);
+        String line = (String) l[0];
+        Color c = (Color) l[1];
         if (MapJoin.asking || !MapJoin.note.isEmpty()) small = MapJoin.note;
         else {
-            long days = where == null ? 0 : Math.max(0, (where.date - Global.getSector().getClock().getTimestamp()) / 86400000L);
-            small = (days == 0 ? "Copied today." : "Copied " + days + (days == 1 ? " day ago." : " days ago.")) + " Only the host's fleet moves here; REFRESH brings the rest up to date.";
+            long days = where == null ? 0 : Math.max(0, (where.date - copied) / 86400000L);
+            small = (days == 0 ? "Copied today." : "Copied " + days + (days == 1 ? " day ago." : " days ago.")) + " Fleets, planets and the date keep up with the host; REFRESH brings markets and the rest up to date.";
         }
-        String foot = now - escAt < 4000 ? "Esc again: leave the map" : "Mouse wheel: zoom     Esc twice: leave";
+        String foot = now - escAt < 4000 ? "Esc again: leave the map" : "Mouse wheel: zoom     L: lobby     Esc twice: leave";
 
         float in = W - 24f, headH = Style.lineHeight(Style.SMALL_FONT) + 16f, bh = 30f;
         float lineH = Style.height(line, body, in), smallH = Style.height(small, Style.SMALL_FONT, in);
-        float h = headH + 8f + lineH + 6f + smallH + 12f + (battle.on ? bh + 8f : 0f) + bh + 10f + Style.lineHeight(Style.SMALL_FONT) + 8f;
+        float h = headH + 8f + lineH + 6f + smallH + 12f + (battle.on ? bh + 8f : 0f) + 2f * bh + 18f + Style.lineHeight(Style.SMALL_FONT) + 8f;
         float x = Style.sw() - W - 10f, top = Style.sh() - 10f, y = top - h;
         hits.clear();
         hits.add(x, y, W, h, "");
@@ -349,11 +438,17 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             if (soon) button(x + 12f + bw + 8f, ty - bh, bw, bh, "NOT THIS ONE", Panel.WARN, "wait");
             ty -= bh + 8f;
         }
+        button(x + 12f, ty - bh, in, bh, OfficerChoice.pending() ? "LOBBY: YOUR OFFICER CAN LEVEL UP" : "LOBBY", Style.ACCENT, "lobby");
+        ty -= bh + 8f;
         float half = (in - 8f) / 2f;
         button(x + 12f, ty - bh, half, bh, MapJoin.asking ? "STOP WAITING" : "REFRESH", Style.ACCENT, "fresh");
         button(x + 12f + half + 8f, ty - bh, half, bh, "LEAVE THE MAP", Panel.BAD, "leave");
         ty -= bh + 10f;
         Style.text(foot, Style.SMALL_FONT, Style.FAINT, x + 12f, ty, in);
+        if (ChatBox.joiner.sender == null) ChatBox.joiner.sender = new ChatBox.Sender() {
+            public boolean send(String text) { return ClientLink.get().chat(text); }
+        };
+        ChatBox.joiner.draw(x, y - 8f, W, Math.min(300f, y - 18f));
     }
 
     private void button(float x, float y, float w, float h, String text, Color c, String id) {

@@ -243,7 +243,8 @@ final class Style {
             float nh = lineHeight(body());
             right = textRight(note, body(), DIM, right, top - (bar - nh) / 2f) - 12f;
         }
-        text(title == null ? "" : title, TITLE_FONT, ACCENT, x + PAD, top - (bar - th) / 2f, Math.max(40f, right - x - PAD));
+        float room = Math.max(40f, right - x - PAD);
+        text(Widgets.fit(title, TITLE_FONT, room), TITLE_FONT, ACCENT, x + PAD, top - (bar - th) / 2f, room); // (one line: cut, not wrapped out of the bar)
         return top - bar;
     }
 
@@ -287,7 +288,7 @@ final class Style {
         Color edge = !enabled ? new Color(120, 120, 120, 80) : over ? c : alpha(c, 150);
         Color back = !enabled ? alpha(c, 8) : over ? alpha(c, 60) : alpha(c, 22);
         frame(x, y, w, h, back, edge, 6f);
-        String font = h >= 30f ? TITLE_FONT : SMALL_FONT;
+        String font = h >= 30f && width(text, TITLE_FONT) <= w - 8f ? TITLE_FONT : SMALL_FONT; // (a label too long for its button is set smaller, not on two lines)
         String t = font == SMALL_FONT ? text.toUpperCase() : text;
         float tw = Math.min(w - 8f, width(t, font)), th = lineHeight(font);
         text(t, font, enabled ? (over ? Color.WHITE : c) : DIM, x + (w - tw) / 2f, y + (h + th) / 2f, w);

@@ -217,7 +217,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
     private boolean mapFailed;
 
     /** The host shares its map and this player has the setting on. */
-    private boolean mapOffered() { return !mapFailed && roster != null && roster.mapShared && roster.hostState == 0 && cfg != null && cfg.mapJoin; }
+    private boolean mapOffered() { return !mapFailed && roster != null && roster.mapShared && roster.hostState == 0 && cfg != null && cfg.mapJoin && ClientLink.get().verified(); }
 
     private void mapPress() {
         if (!mapOffered() && !MapJoin.asking) return;
@@ -847,6 +847,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             v.hostColor = Panel.GOOD;
         } else if (roster != null) {
             v.hostLine = host + " is on the campaign map. You go into their next battle when it starts" + (cfg != null && cfg.autoJoin ? "." : " (Enter, once it has).");
+            if (roster.mapShared && cfg != null && cfg.mapJoin && !ClientLink.get().verified()) v.hostLine += " " + MapHost.NEEDS_PASSWORD;
         } else {
             v.hostLine = "Connected. The host is not in a battle yet.";
         }

@@ -259,6 +259,36 @@ final class Panel {
 
     private static float rowH() { return Math.max(Style.lineHeight(Style.body()) + 10f, Style.chipHeight() + 6f); }
 
+    private static void button(List<Hit> hits, Object[] o, float x, float y, float w, float h) {
+        Style.button(x, y, w, h, String.valueOf(o[0]), (Color) o[2], true, Style.over(x, y, w, h));
+        hits.add(new Hit(x, y, w, h, Hit.KEY, (Integer) o[1], false));
+    }
+
+    /** How wide each button after the first is, row by row. */
+    private static List<float[]> small(List<Object[]> buttons, float inner) {
+        float[] need = new float[buttons.size() - 1];
+        for (int i = 0; i < need.length; i++) need[i] = Style.width(String.valueOf(buttons.get(i + 1)[0]).toUpperCase(), Style.SMALL_FONT) + 16f;
+        return rows(need, inner, 8f);
+    }
+
+    /** Widths that fill a row each: equal if every label fits so, else each what it needs and a share of the rest; what doesn't fit goes in a next row. */
+    static List<float[]> rows(float[] need, float inner, float gap) {
+        List<float[]> out = new ArrayList<float[]>();
+        int from = 0;
+        while (from < need.length) {
+            int to = from;
+            float sum = 0f, most = 0f;
+            while (to < need.length && (to == from || sum + need[to] + gap * (to - from) <= inner)) { sum += need[to]; most = Math.max(most, need[to]); to++; }
+            int n = to - from;
+            float room = inner - gap * (n - 1), equal = room / n;
+            float[] row = new float[n];
+            for (int i = 0; i < n; i++) row[i] = most <= equal ? equal : need[from + i] + (room - sum) / n;
+            out.add(row);
+            from = to;
+        }
+        return out;
+    }
+
     private static float height(Block b, float inner, boolean first) {
         switch (b.kind) {
             case Block.SECTION: return (first ? 0f : 10f) + Style.lineHeight(Style.SMALL_FONT) + 6f;
@@ -266,7 +296,7 @@ final class Panel {
             case Block.FIELD:
             case Block.OPTION: return rowH() + 2f;
             case Block.SPACE: return 8f;
-            case Block.BUTTONS: return 12f + 34f + 6f + (b.buttons.size() >= 3 ? 28f + 8f : 0f);
+            case Block.BUTTONS: return 12f + 34f + 6f + (b.buttons.size() >= 3 ? small(b.buttons, inner).size() * (28f + 8f) : 0f);
             default: return Style.height(b.text, Style.body(), inner) + GAP;
         }
     }
@@ -284,17 +314,26 @@ final class Panel {
                 if (hits == null) return top; // keys only: the hints say it
                 float bh = 34f, gap = 8f, y = top - 12f - bh, bx = x;
                 int n = b.buttons.size();
-                boolean twoRows = n >= 3; // the main one across, the others in a row under it
-                float mainW = n == 1 || twoRows ? inner : Math.max(inner * 0.4f, Style.width(String.valueOf(b.buttons.get(0)[0]), Style.TITLE_FONT) + 30f);
-                float restW = n <= 1 ? 0f : twoRows ? (inner - gap * (n - 2)) / (n - 1) : (inner - mainW - gap * (n - 1)) / (n - 1);
+                if (n >= 3) { // the main one across, the others under it, in as many rows as their labels need
+                    Object[] m = b.buttons.get(0);
+                    button(hits, m, x, y, inner, bh);
+                    y -= 28f + 8f;
+                    float ry = y + bh - 28f;
+                    int at = 1;
+                    for (float[] row : small(b.buttons, inner)) {
+                        bx = x;
+                        for (float bw : row) { button(hits, b.buttons.get(at++), bx, ry, bw, 28f); bx += bw + gap; }
+                        ry -= 28f + 8f;
+                    }
+                    return ry + 28f + 8f - 6f;
+                }
+                float mainW = n == 1 ? inner : Math.max(inner * 0.4f, Style.width(String.valueOf(b.buttons.get(0)[0]), Style.TITLE_FONT) + 30f);
+                float restW = n <= 1 ? 0f : (inner - mainW - gap * (n - 1)) / (n - 1);
                 for (int i = 0; i < n; i++) {
                     Object[] o = b.buttons.get(i);
                     float bw = i == 0 ? mainW : restW;
-                    if (twoRows && i == 1) { bx = x; y -= 28f + 8f; }
-                    float h2 = i == 0 ? bh : 28f, y2 = twoRows && i > 0 ? y + bh - 28f : y + (bh - h2) / 2f; // the others smaller, in small capitals
-                    boolean over = Style.over(bx, y2, bw, h2);
-                    Style.button(bx, y2, bw, h2, String.valueOf(o[0]), (Color) o[2], true, over);
-                    hits.add(new Hit(bx, y2, bw, h2, Hit.KEY, (Integer) o[1], false));
+                    float h2 = i == 0 ? bh : 28f; // the others smaller, in small capitals
+                    button(hits, o, bx, y + (bh - h2) / 2f, bw, h2);
                     bx += bw + gap;
                 }
                 return y - 6f;

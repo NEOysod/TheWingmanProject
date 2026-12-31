@@ -1,5 +1,6 @@
 package wingman;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -32,16 +33,23 @@ final class MapHost {
         MapShare.Sending sending;
         String last = "";
         long lastAt;
+        /** What it has been told of what moves on the map. */
+        MapTell.Told knows = new MapTell.Told();
     }
 
     private static final Map<Integer, Guest> guests = new HashMap<Integer, Guest>();
     /** The packings made of the campaign that is open: a joiner with one of these has this campaign. */
     private static final Set<String> packs = new HashSet<String>();
+    /** Without a password or a code nothing proves who is at the other end (see net/SecureIO). */
+    static final String NEEDS_PASSWORD = "The map needs a join password: the host sets one, and you join again with it.";
     private static int packIn;
+    private static boolean toldPassword;
+    private static MapTell tell = new MapTell();
 
     /** This campaign is gone (another save, the title screen): whoever has or awaits its map is told. */
     static void over(String why) {
         packs.clear();
+        tell = new MapTell();
         if (guests.isEmpty()) return;
         HostSession s = HostSession.active();
         if (s != null) for (HostSession.Player p : s.getPlayers()) {
@@ -67,6 +75,12 @@ final class MapHost {
             for (Object[] w : p.mapWords) hear(p, (Integer) w[0], (String) w[1], cfg);
             p.mapWords.clear();
         }
+        if (cfg.mapShare && !toldPassword) for (HostSession.Player p : players) {
+            if (p.verified()) continue;
+            toldPassword = true;
+            CampaignLobby.say("Co-op: set a join password to share your map (Ctrl+Shift+O). " + p.name + " joined without one, so they can't see it.");
+            break;
+        }
         if (guests.isEmpty()) return;
         if (!cfg.mapShare) { over("The host stopped sharing their map."); return; }
         Set<Integer> here = new HashSet<Integer>();
@@ -82,12 +96,21 @@ final class MapHost {
             CampaignLobby.say("Co-op: packing your map for a friend. The game stops for a moment.");
         } else if (--packIn == 1) { packIn = 0; pack(players); }
 
+        boolean again = Global.getSector().isFastForwardIteration(); // (sped up, the map takes many steps a frame: told at the first)
         for (HostSession.Player p : players) {
             Guest g = guests.get(p.id);
             if (g == null) continue;
             if (g.sending != null && g.sending.feed(p.conn)) g.sending = null;
-            if (g.open) where(p, g);
+            if (g.open && !again) where(p, g);
         }
+        if (again) return;
+        List<HostSession.Player> open = new ArrayList<HostSession.Player>();
+        List<MapTell.Told> knows = new ArrayList<MapTell.Told>();
+        for (HostSession.Player p : players) {
+            Guest g = guests.get(p.id);
+            if (g != null && g.open) { open.add(p); knows.add(g.knows); }
+        }
+        tell.frame(open, knows);
     }
 
     private static void hear(HostSession.Player p, int word, String why, WingmanConfig cfg) {
@@ -108,6 +131,7 @@ final class MapHost {
             if (!g.open) CampaignLobby.say("Co-op: " + p.name + " is on your map.");
             g.open = true;
             g.last = "";
+            g.knows = new MapTell.Told();
         } else if (word == MapShare.NEVERMIND) {
             if (g != null) { g.waiting = false; g.sending = null; }
         } else if (word == MapShare.STOP || word == MapShare.FAILED) {
@@ -123,6 +147,7 @@ final class MapHost {
     /** Why this player can't have the map, or null. */
     private static String refusal(HostSession.Player p, WingmanConfig cfg) {
         if (!cfg.mapShare) return "The host doesn't share their map.";
+        if (!p.verified()) return NEEDS_PASSWORD;
         if (!MapCopy.problem().isEmpty()) return "The host's game can't share its map: " + MapCopy.problem() + ".";
         List<String> diff = ModList.differences(Mods.enabled(), p.mods, true);
         if (diff.isEmpty()) return null;
@@ -157,6 +182,7 @@ final class MapHost {
             o.id = made.id;
             o.packed = made.data.length;
             o.full = made.full;
+            o.seconds = MapTell.seconds;
             packs.add(String.valueOf(made.id));
         }
         for (HostSession.Player p : players) {

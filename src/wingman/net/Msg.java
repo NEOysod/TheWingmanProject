@@ -166,6 +166,12 @@ public final class Msg {
     public static final byte MAP_PIECE = 94;
     /** host -> joiner, only while they have the map open: where the host's fleet is and what it does (MapShare.Where). */
     public static final byte MAP_STATE = 95;
+    /** host -> joiner on the host's map: the fleets the host sees, and where (MapLive.Fleets; droppable). */
+    public static final byte MAP_FLEETS = 96;
+    /** host -> joiner on the host's map: what one of those fleets is (MapLive.About). */
+    public static final byte MAP_FLEET = 97;
+    /** host -> joiner on the host's map: what else is in the place the host is in (MapLive.Things). */
+    public static final byte MAP_THINGS = 98;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

@@ -199,6 +199,7 @@ public final class ClientLink {
                             if (type == Msg.PINGS) { Pings.onMessage(data); return true; }   // read wherever the joiner is
                             // The host's map comes in wherever the joiner is: on the title screen, on that map, in a battle.
                             if (type == Msg.MAP_OFFER || type == Msg.MAP_PIECE || type == Msg.MAP_STATE) { MapShare.incoming.take(type, data); return true; }
+                            if (type == Msg.MAP_FLEETS || type == Msg.MAP_FLEET || type == Msg.MAP_THINGS) { MapLive.inbox.take(type, data); return true; }
                             if (type == Msg.CHAT) { ChatLog.onMessage(data); return true; }
                             if (type == Msg.REJECT) { refused = Msg.readUtf(data); return false; } // (the game reads it too)
                             if (type == Msg.INPUT_MODE) {

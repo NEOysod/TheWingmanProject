@@ -35,6 +35,7 @@ final class MapJoin {
     private static byte[] ready;
     private static long full;
     private static String packId = "";
+    private static double seconds = -1;
 
     static void say(String text, Color c) { note = text; noteColor = c; }
 
@@ -69,7 +70,6 @@ final class MapJoin {
         Panel.Doc d = new Panel.Doc("OPEN " + hostName.toUpperCase() + "'S MAP?");
         d.callout("Only say yes to someone you trust. Your game opens a copy of their campaign, as it would open a save file they sent you.", Panel.WARN);
         d.line("Wingman refuses anything in it that isn't from the game or from mods you have installed. That blocks the known ways to misuse a save, but it can't promise there are no others.", Panel.TEXT);
-        d.line("Wingman's connection isn't encrypted yet. Use this only on your own network or over a VPN such as Radmin or Tailscale.", Panel.TEXT);
         d.line("The copy is never saved, and your own saves aren't touched. A mod that keeps files of its own outside the saves may still write them.", Panel.TEXT);
         d.line("You are asked once for each host.", Panel.DIM);
         d.buttons(Panel.Doc.button("I TRUST THEM: OPEN IT", 28, Panel.GOOD), Panel.Doc.button("NO", 1, Panel.BAD));
@@ -83,6 +83,7 @@ final class MapJoin {
     static void ask() {
         Conn c = ClientLink.get().getConn();
         if (c == null || ClientLink.get().getState() != ClientLink.State.CONNECTED) { say("Not connected.", Panel.BAD); return; }
+        if (!ClientLink.get().verified()) { say(MapHost.NEEDS_PASSWORD, Panel.WARN); return; }
         ready = null;
         MapShare.incoming.begin();
         asking = true;
@@ -121,9 +122,11 @@ final class MapJoin {
             if (no != null) { cancel(); tell(MapShare.FAILED, "not enough free memory"); say(no, Panel.WARN); return false; }
             byte[] whole = MapShare.incoming.takeWhole();
             if (whole == null) { say("The host's map is coming: " + MapShare.incoming.percent() + "% of " + mb(o.packed) + ".", Panel.DIM); return false; }
+            if (!ClientLink.get().verified()) { cancel(); say(MapHost.NEEDS_PASSWORD, Panel.WARN); return false; }
             ready = whole;
             full = o.full;
             packId = String.valueOf(o.id);
+            seconds = o.seconds;
             asking = false;
             MapShare.incoming.clear();
             say("The host's map is here. Opening it...", Panel.GOOD);
@@ -199,6 +202,13 @@ final class MapJoin {
         MapShare.incoming.clear();
         tell(MapShare.FAILED, why);
         say("The host's map could not be opened: " + why + ". You are still in their game.", Panel.WARN);
+        saves();
+    }
+
+    /** The map is gone: the player's own saves, and Continue, are as they were, or they hear what isn't. */
+    private static void saves() {
+        String s = SaveWatch.check();
+        if (!s.isEmpty()) say((note.isEmpty() ? "" : note + " ") + s, Panel.WARN);
     }
 
     private static final class Starter implements CustomUIPanelPlugin {
@@ -215,11 +225,11 @@ final class MapJoin {
             screen.removeComponent(panel);
             starter = null;
             try {
-                if (!open) { MapCopy.drop(); return; }
+                if (!open) { MapCopy.drop(); if (ready == null) saves(); return; } // (a fresh copy follows: compared after that one)
                 byte[] b = ready;
                 ready = null;
                 if (b == null) return;
-                String why = MapCopy.open(b, full, packId);
+                String why = MapCopy.open(b, full, packId, seconds);
                 if (why != null) failed(why); else say("", Panel.DIM);
             } catch (Throwable t) {
                 Global.getLogger(MapJoin.class).error("Wingman map: " + (open ? "opening" : "leaving") + " the host's map failed", t);
