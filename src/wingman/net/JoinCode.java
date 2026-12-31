@@ -27,10 +27,10 @@ import java.util.List;
  * lets in what it is sent (many do for IPv6) needs no second code at all.
  *
  * Text form: "WM" then the bytes in base58 (letters and digits, case matters, without 0, O, I and l, which are
- * easily mixed up; no punctuation, so a chat app leaves it alone): about 35 characters. Bytes: kind (bits 5-7:
- * version 2; bit 0: IPv6 in it, bit 1: IPv4 in it, bit 2: a joiner's code, bit 3: a port of its own follows (else
+ * easily mixed up; no punctuation, so a chat app leaves it alone): about 43 characters. Bytes: kind (bits 5-7:
+ * version 2, or 3 with a secret in it, as every host's code has; bit 0: IPv6 in it, bit 1: IPv4 in it, bit 2: a joiner's code, bit 3: a port of its own follows (else
  * 24816), bit 4: an IPv4 port of its own follows (else the same port)), the port (2, if so), the IPv6 address (16),
- * the IPv4 address (4) and its port (2, if so), then a check (2) that catches a mistyped or cut-off code.
+ * the IPv4 address (4) and its port (2, if so), the secret (6, if so), then a check (2) that catches a mistyped or cut-off code.
  * (Version 1, the first test build's: base32 in dashed groups of five, every port written out: about 55.)
  */
 public final class JoinCode {
@@ -40,7 +40,15 @@ public final class JoinCode {
     public int v4port;      // the port the router shows for it
     public boolean joiner;  // a joiner's code (for the host to paste), not a host's
 
-    static final int VERSION = 2, USUAL_PORT = 24816;
+    /**
+     * A host's code: a secret that only those who were given the code know. Both games prove they know it when they
+     * connect (see SecureIO), so nobody on the way can pose as the host. Null in a joiner's code, and in codes from
+     * builds before encryption.
+     */
+    public byte[] secret;
+    static final int SECRET = 6; // (48 bits: plenty, since it can only be guessed one connection at a time)
+
+    static final int VERSION = 2, WITH_SECRET = 3, USUAL_PORT = 24816;
     private static final String ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
     /** Where to send to reach this PC: IPv6 first, then IPv4. */
@@ -62,14 +70,15 @@ public final class JoinCode {
 
     public String encode() {
         boolean ownPort = port != USUAL_PORT, ownV4Port = v4 != null && v4port != port;
-        int n = 1 + (ownPort ? 2 : 0) + (v6 != null ? 16 : 0) + (v4 != null ? 4 : 0) + (ownV4Port ? 2 : 0) + 2;
+        int n = 1 + (ownPort ? 2 : 0) + (v6 != null ? 16 : 0) + (v4 != null ? 4 : 0) + (ownV4Port ? 2 : 0) + (secret != null ? SECRET : 0) + 2;
         byte[] b = new byte[n];
         int at = 0;
-        b[at++] = (byte) ((VERSION << 5) | (v6 != null ? 1 : 0) | (v4 != null ? 2 : 0) | (joiner ? 4 : 0) | (ownPort ? 8 : 0) | (ownV4Port ? 16 : 0));
+        b[at++] = (byte) (((secret != null ? WITH_SECRET : VERSION) << 5) | (v6 != null ? 1 : 0) | (v4 != null ? 2 : 0) | (joiner ? 4 : 0) | (ownPort ? 8 : 0) | (ownV4Port ? 16 : 0));
         if (ownPort) { b[at++] = (byte) (port >>> 8); b[at++] = (byte) port; }
         if (v6 != null) { System.arraycopy(v6, 0, b, at, 16); at += 16; }
         if (v4 != null) { System.arraycopy(v4, 0, b, at, 4); at += 4; }
         if (ownV4Port) { b[at++] = (byte) (v4port >>> 8); b[at++] = (byte) v4port; }
+        if (secret != null) { System.arraycopy(secret, 0, b, at, SECRET); at += SECRET; }
         int c = crc16(b, at);
         b[at++] = (byte) (c >>> 8); b[at++] = (byte) c;
         return "WM" + base58(b);
@@ -97,9 +106,10 @@ public final class JoinCode {
         byte[] b = unbase58(clean.toString());
         if (b == null || b.length < 5) return null;
         int kind = b[0] & 0xFF;
-        if ((kind >>> 5) != VERSION) return null;
+        if ((kind >>> 5) != VERSION && (kind >>> 5) != WITH_SECRET) return null;
+        boolean hasSecret = (kind >>> 5) == WITH_SECRET;
         boolean has6 = (kind & 1) != 0, has4 = (kind & 2) != 0, ownPort = (kind & 8) != 0, ownV4Port = (kind & 16) != 0;
-        int need = 1 + (ownPort ? 2 : 0) + (has6 ? 16 : 0) + (has4 ? 4 : 0) + (ownV4Port ? 2 : 0) + 2;
+        int need = 1 + (ownPort ? 2 : 0) + (has6 ? 16 : 0) + (has4 ? 4 : 0) + (ownV4Port ? 2 : 0) + (hasSecret ? SECRET : 0) + 2;
         if (b.length != need || (ownV4Port && !has4)) return null;
         int c = crc16(b, need - 2);
         if (((b[need - 2] & 0xFF) << 8 | (b[need - 1] & 0xFF)) != c) return null;
@@ -110,7 +120,8 @@ public final class JoinCode {
         if (ownPort) { j.port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); at += 2; }
         if (has6) { j.v6 = new byte[16]; System.arraycopy(b, at, j.v6, 0, 16); at += 16; }
         if (has4) { j.v4 = new byte[4]; System.arraycopy(b, at, j.v4, 0, 4); at += 4; j.v4port = j.port; }
-        if (ownV4Port) { j.v4port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); }
+        if (ownV4Port) { j.v4port = (b[at] & 0xFF) << 8 | (b[at + 1] & 0xFF); at += 2; }
+        if (hasSecret) { j.secret = new byte[SECRET]; System.arraycopy(b, at, j.secret, 0, SECRET); }
         if (j.empty() || (j.v6 != null && j.port <= 0)) return null;
         return j;
     }

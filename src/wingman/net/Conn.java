@@ -40,6 +40,8 @@ public final class Conn {
     private volatile long writeStartedAt;
 
     private final RawIO io;
+    /** What io runs on: the bare connection under the encryption, or io itself (tests). */
+    private final RawIO under;
     private final ConcurrentLinkedQueue<Packet> inbox = new ConcurrentLinkedQueue<Packet>();
     private final AtomicInteger inboxSize = new AtomicInteger();
     private final LinkedBlockingQueue<Packet> outbox = new LinkedBlockingQueue<Packet>();
@@ -51,20 +53,38 @@ public final class Conn {
     private final byte[] rbuf = new byte[65536];
     private int rpos, rlim;
 
-    /** Connect to a host. Blocks; call from a background thread. */
-    public static Conn open(String address, int port) throws IOException {
-        return new Conn(Transport.connect(address, port));
+    /** Connect to a host that has no password, encrypted. Blocks; call from a background thread. */
+    public static Conn open(String address, int port) throws IOException { return open(address, port, "", null); }
+
+    /**
+     * Connect to a host, encrypted (see SecureIO). Blocks; call from a background thread.
+     * @param password the host's join password, or ""; @param code the secret in its join code, or null.
+     */
+    public static Conn open(String address, int port, String password, byte[] code) throws IOException {
+        return secure(Transport.connect(address, port), password, code);
     }
 
     /** Connect to a host by UDP alone (see ReliableUdp), for tunnels that pass nothing else. Blocks. */
-    public static Conn openUdp(String address, int port) throws IOException {
+    public static Conn openUdp(String address, int port, String password, byte[] code) throws IOException {
         if (!Udp.available()) throw new IOException("the game does not allow UDP sockets");
-        return new Conn(ReliableUdp.connect(address, port));
+        return secure(ReliableUdp.connect(address, port), password, code);
     }
+
+    /** The joiner's end of an encrypted connection over a bare one. */
+    static Conn secure(RawIO bare, String password, byte[] code) throws IOException { return new Conn(SecureIO.join(bare, password, code)); }
+
+    /** Both sides proved they know the same password or join code: nobody sits in between. */
+    public boolean verified() { return io instanceof SecureIO && ((SecureIO) io).verified(); }
+
+    /** Seals and opens this connection's UDP datagrams (null before it is set up, or in tests without encryption). */
+    Crypt.Datagrams datagramSeal() { return io instanceof SecureIO ? ((SecureIO) io).datagrams() : null; }
+
+    /** The number its datagrams start with. */
+    long datagramToken() { return io instanceof SecureIO ? ((SecureIO) io).token() : 0L; }
 
     /** True if this connection runs on UDP alone. */
     /** Bytes sent so far on a UDP-only connection's stream (0 on TCP, which goes its own way). */
-    public long streamBytesOut() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).bytesOut : 0L; }
+    public long streamBytesOut() { return under instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) under).bytesOut : 0L; }
 
     /** A received message to the tap, else the game's inbox (the reader thread, or the UDP side road's). */
     private void hand(byte type, byte[] data) {
@@ -95,20 +115,20 @@ public final class Conn {
         if (head != null) w = Math.max(w, now - head.at);
         long stuck = writeStartedAt;
         if (stuck != 0) w = Math.max(w, now - stuck);
-        if (datagrams) w = Math.max(w, ((ReliableUdp.Stream) io).waitingMs(now));
+        if (datagrams) w = Math.max(w, ((ReliableUdp.Stream) under).waitingMs(now));
         return (int) Math.min(Integer.MAX_VALUE, w);
     }
 
     /** On a connection by UDP alone, how its stream is faring (see ReliableUdp.Stream.describe); else null. */
-    public String describeStream() { return io instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) io).describe() : null; }
+    public String describeStream() { return under instanceof ReliableUdp.Stream ? ((ReliableUdp.Stream) under).describe() : null; }
 
-    public boolean udpOnly() { return io instanceof ReliableUdp.Stream; }
+    public boolean udpOnly() { return under instanceof ReliableUdp.Stream; }
 
     /** For tests: the connection by UDP alone this runs on, or null. */
     public Object udpStreamForTest() { return udpStream(); }
 
     /** The connection by UDP alone this runs on, or null. */
-    ReliableUdp.Stream udpStream() { return io instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) io : null; }
+    ReliableUdp.Stream udpStream() { return under instanceof ReliableUdp.Stream ? (ReliableUdp.Stream) under : null; }
 
     /**
      * Runs on UDP alone: its datagrams are counted on the wire where they go out and come in (with their heads and
@@ -124,7 +144,8 @@ public final class Conn {
      */
     Conn(RawIO rawIo, int maxFrameBytes, int maxMessagesPerSecond) {
         this.io = rawIo;
-        this.datagrams = rawIo instanceof ReliableUdp.Stream;
+        this.under = rawIo instanceof SecureIO ? ((SecureIO) rawIo).under() : rawIo;
+        this.datagrams = under instanceof ReliableUdp.Stream;
         this.maxFrame = maxFrameBytes;
         this.maxPerSecond = maxMessagesPerSecond;
 
@@ -175,6 +196,8 @@ public final class Conn {
                         NetStats.received(head[4], 5 + data.length);
                         hand(head[4], data);
                     }
+                } catch (SecureIO.Damaged e) {
+                    close(e.getMessage());
                 } catch (IOException e) {
                     close("connection lost");
                 } catch (RuntimeException e) {
@@ -410,7 +433,7 @@ public final class Conn {
         Packet head = outbox.peek();
         long stuck = writeStartedAt;
         if ((head != null && now - head.at > BACKED_UP_MS) || (stuck != 0 && now - stuck > BACKED_UP_MS) || outbox.size() > 5000
-                || (datagrams && ((ReliableUdp.Stream) io).waitingMs(now) > BACKED_UP_MS)) {
+                || (datagrams && ((ReliableUdp.Stream) under).waitingMs(now) > BACKED_UP_MS)) {
             NetStats.skipped();
             return false;
         }

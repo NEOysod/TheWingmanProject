@@ -139,6 +139,11 @@ public final class JoinSetup {
             long until = System.currentTimeMillis() + 2500;
             while (link.getState() == ClientLink.State.CONNECTING && System.currentTimeMillis() < until) Thread.sleep(20);
         }
+        if (link.getState() == ClientLink.State.FAILED && link.refused != null) { // a wrong password, say: known before we are let in
+            rejectReason = link.refused;
+            info.status = "The host refused the connection: " + rejectReason.replace('\n', ' ');
+            return;
+        }
         if (link.getState() != ClientLink.State.CONNECTED) {
             info.status = "Host not reachable at the address in the CO-OP panel. Using a large default map.";
             return;

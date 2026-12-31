@@ -28,6 +28,9 @@ import java.util.concurrent.TimeUnit;
  * TCP; if the host's answer comes back, the joiner reports that over TCP and the host starts using UDP for
  * that player. If the answers stop, the host goes back to TCP by itself.
  *
+ * Every datagram is encrypted with the connection's own keys (Crypt.Datagrams): the token goes plain, the rest
+ * sealed. Below is what is inside.
+ *
  * Joiner to host: token (8), kind (1), then HELLO: nothing; ACK: epoch (4), tick (4); INPUT: epoch, tick, controls.
  * Host to joiner: token (8), kind (1), then PONG: nothing; UPDATE: tick (4), piece (1), pieces (1), data.
  */
@@ -145,9 +148,13 @@ public final class Udp {
         /** Position updates waiting to go out, and when each was queued. */
         private final LinkedBlockingQueue<Waiting> out = new LinkedBlockingQueue<Waiting>();
         /** Everything else (the UDP-only connections' streams, answers to hellos): goes before any update. */
-        private final java.util.concurrent.ConcurrentLinkedQueue<DatagramPacket> first = new java.util.concurrent.ConcurrentLinkedQueue<DatagramPacket>();
-        private static final class Waiting { final DatagramPacket d; final long at; Waiting(DatagramPacket d, long at) { this.d = d; this.at = at; } }
-        private static final Waiting WAKE = new Waiting(null, 0);
+        private final java.util.concurrent.ConcurrentLinkedQueue<Waiting> first = new java.util.concurrent.ConcurrentLinkedQueue<Waiting>();
+        /** A datagram to go out; seal: encrypts it as it goes (null: it goes as it is). */
+        private static final class Waiting {
+            final byte[] b; final SocketAddress to; final Crypt.Datagrams seal; final long at = System.currentTimeMillis();
+            Waiting(byte[] b, SocketAddress to, Crypt.Datagrams seal) { this.b = b; this.to = to; this.seal = seal; }
+        }
+        private static final Waiting WAKE = new Waiting(null, null, null);
         /**
          * An update that has waited this long here is not sent: the upload isn't keeping up (the game hands the
          * socket more than the line takes), and sending it anyway would only make every later one as late. (Until
@@ -161,7 +168,7 @@ public final class Udp {
         public volatile long datagramsIn, datagramsOut, dropped;
         /** Joiners connected by UDP alone (see ReliableUdp): their connections, on this same socket. */
         final ReliableUdp.Listener streams = new ReliableUdp.Listener(new ReliableUdp.Wire() {
-            public void send(byte[] d, SocketAddress to) { queueFirst(new DatagramPacket(d, d.length, to)); }
+            public void send(byte[] d, SocketAddress to) { queueFirst(new Waiting(d, to, null)); }
         });
 
         Host(int port) throws IOException {
@@ -178,20 +185,25 @@ public final class Udp {
         void remove(HostSession.Player p) { byToken.remove(p.token); }
 
         private void receive() {
-            byte[] buf = new byte[2048];
-            DatagramPacket d = new DatagramPacket(buf, buf.length);
+            byte[] wire = new byte[2048];
+            DatagramPacket d = new DatagramPacket(wire, wire.length);
             while (!closed) {
                 try {
-                    d.setLength(buf.length);
+                    d.setLength(wire.length);
                     socket.receive(d);
+                    byte[] buf = wire;
                     int len = d.getLength();
                     if (JoinCode.isStunAnswer(buf, len)) { streams.stun.answer(buf, len); continue; }
                     if (len < HEAD) continue;
                     if (ReliableUdp.ours(buf, len)) { NetStats.wireIn(len); streams.received(buf, len, d.getSocketAddress()); continue; }
                     HostSession.Player p = byToken.get(getLong(buf, 0));
-                    if (p == null) continue; // not one of ours: no answer, no work
-                    datagramsIn++;
+                    Crypt.Datagrams seal = p == null ? null : p.conn.datagramSeal();
+                    if (seal == null) continue; // not one of ours: no answer, no work
                     NetStats.wireIn(len);
+                    buf = seal.open(buf, len);
+                    if (buf == null || buf.length < HEAD) continue; // not from this player, or a copy of an earlier one
+                    len = buf.length;
+                    datagramsIn++;
                     p.udpAddress = d.getSocketAddress();
                     p.udpHeardAt = System.currentTimeMillis();
                     int kind = buf[8];
@@ -199,7 +211,7 @@ public final class Udp {
                         byte[] pong = new byte[HEAD];
                         putLong(pong, 0, p.token);
                         pong[8] = PONG;
-                        queueFirst(new DatagramPacket(pong, pong.length, d.getSocketAddress()));
+                        queueFirst(new Waiting(pong, d.getSocketAddress(), seal));
                     } else if (kind == REPORT && len >= HEAD + 8) {
                         p.pacer.reported(getInt(buf, HEAD), getInt(buf, HEAD + 4));
                     } else if ((kind == ACK || kind == INPUT || kind == INPUTS) && len >= HEAD + 8) {
@@ -225,12 +237,12 @@ public final class Udp {
             }
         }
 
-        private void queue(DatagramPacket d) {
+        private void queue(Waiting d) {
             if (out.size() > 4000) { dropped++; return; } // the network is not taking them: these are the kind that may be lost
-            out.add(new Waiting(d, System.currentTimeMillis()));
+            out.add(d);
         }
 
-        private void queueFirst(DatagramPacket d) {
+        private void queueFirst(Waiting d) {
             if (first.size() > 4000) { dropped++; return; }
             first.add(d);
             out.add(WAKE);
@@ -247,18 +259,18 @@ public final class Udp {
         private void send() {
             while (!closed) {
                 try {
-                    DatagramPacket d = first.poll();
-                    if (d == null) {
-                        Waiting w = out.poll(500, TimeUnit.MILLISECONDS);
+                    Waiting w = first.poll();
+                    if (w == null) {
+                        w = out.poll(500, TimeUnit.MILLISECONDS);
                         if (w == null || w == WAKE) continue;
                         long waited = System.currentTimeMillis() - w.at;
                         if (waited > longestWaitMs) longestWaitMs = waited;
                         if (waited > STALE_MS) { stale++; continue; }
-                        d = w.d;
                     }
-                    socket.send(d);
+                    byte[] b = w.seal == null ? w.b : w.seal.seal(w.b); // (encrypted here, not on the game's thread)
+                    socket.send(new DatagramPacket(b, b.length, w.to));
                     datagramsOut++;
-                    NetStats.wireOut(d.getLength());
+                    NetStats.wireOut(b.length);
                 } catch (IOException e) {
                     if (closed) return;
                 } catch (InterruptedException e) {
@@ -302,7 +314,7 @@ public final class Udp {
                 putLong(b, 0, p.token);
                 b[8] = (byte) PROBE;
                 putInt(b, HEAD, now);
-                queueFirst(new DatagramPacket(b, b.length, (SocketAddress) where));
+                queueFirst(new Waiting(b, (SocketAddress) where, p.conn.datagramSeal()));
             }
             return true;
         }
@@ -322,10 +334,10 @@ public final class Udp {
             b[8] = (byte) kind;
             b[HEAD] = type;
             System.arraycopy(body, 0, b, HEAD + 1, body.length);
-            queue(new DatagramPacket(b, b.length, (SocketAddress) where));
+            queue(new Waiting(b, (SocketAddress) where, p.conn.datagramSeal()));
             NetStats.sent(type, b.length);
             extrasSent++;
-            p.extraBytesOut += b.length;
+            p.extraBytesOut += b.length + Crypt.DATAGRAM_EXTRA;
             return true;
         }
 
@@ -353,9 +365,9 @@ public final class Udp {
                 b[HEAD + 5] = (byte) pieces;
                 putInt(b, HEAD + 6, (int) now);
                 System.arraycopy(data, from, b, HEAD + PIECE_HEAD, n);
-                queue(new DatagramPacket(b, b.length, to));
+                queue(new Waiting(b, to, p.conn.datagramSeal()));
             }
-            NetStats.sent(Msg.SNAPSHOT_D, data.length + pieces * (HEAD + PIECE_HEAD));
+            NetStats.sent(Msg.SNAPSHOT_D, data.length + pieces * (HEAD + PIECE_HEAD + Crypt.DATAGRAM_EXTRA));
         }
 
         void close() { closed = true; streams.close(); try { socket.close(); } catch (RuntimeException ignored) {} }
@@ -424,7 +436,10 @@ public final class Udp {
             out(b);
         }
 
-        private void out(byte[] b) {
+        private void out(byte[] plain) {
+            Crypt.Datagrams seal = conn.datagramSeal();
+            if (seal == null) return; // (never bare)
+            byte[] b = seal.seal(plain);
             try {
                 if (shared != null) shared.sendRaw(b); // (counted where the connection's socket sends it)
                 else { socket.send(new DatagramPacket(b, b.length, host)); NetStats.wireOut(b.length); }
@@ -468,14 +483,18 @@ public final class Udp {
         }
 
         /** One datagram from the host. */
-        private void handle(byte[] buf, int len) {
-            if (len < HEAD || getLong(buf, 0) != token) return;
-            if (shared == null) NetStats.wireIn(len); // (on a shared socket its reader counted it already)
+        private void handle(byte[] sealed, int wire) {
+            Crypt.Datagrams seal = conn.datagramSeal();
+            if (wire < HEAD || seal == null || getLong(sealed, 0) != token) return;
+            if (shared == null) NetStats.wireIn(wire); // (on a shared socket its reader counted it already)
+            byte[] buf = seal.open(sealed, wire);
+            if (buf == null || buf.length < HEAD) return; // not from the host, or a copy of an earlier one
+            int len = buf.length;
             int kind = buf[8];
             if (kind == PONG) {
                 if (!up) { up = true; conn.send(Msg.UDP_READY, new byte[] { 1 }); } // (1: compressed updates are read here)
             } else if (kind == PROBE && len >= HEAD + 4) {
-                road.probeArrived(System.currentTimeMillis(), getInt(buf, HEAD), len);
+                road.probeArrived(System.currentTimeMillis(), getInt(buf, HEAD), wire);
                 report();
             } else if ((kind == EXTRA || kind == EXTRA_Z) && len > HEAD) {
                 byte type = buf[HEAD];
@@ -488,7 +507,7 @@ public final class Udp {
                 piecesIn++;
                 int tick = getInt(buf, HEAD), i = buf[HEAD + 4] & 0xFF, pieces = buf[HEAD + 5] & 0xFF;
                 if (pieces == 0 || i >= pieces) return;
-                road.arrived(System.currentTimeMillis(), getInt(buf, HEAD + 6), len);
+                road.arrived(System.currentTimeMillis(), getInt(buf, HEAD + 6), wire);
                 report();
                 byte[] piece = new byte[len - HEAD - PIECE_HEAD];
                 System.arraycopy(buf, HEAD + PIECE_HEAD, piece, 0, piece.length);

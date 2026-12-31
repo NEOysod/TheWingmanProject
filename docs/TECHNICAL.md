@@ -50,7 +50,7 @@ Three constraints shape almost every detail:
 | The host's map on a joiner's PC (9.1, test) | `MapHost` (packs and sends), `MapJoin` (asks, consents, opens), `MapCopy` (the reader, its strict list, save protection), `MapScreen` (runs in the copy), `MapState`; messages `net/MapShare` |
 | For other mods | `wingman.api.WingmanAPI` (see `docs/MOD_API.md`), `PilotMarks` (who flies what, written on ships) |
 | Optional agent (`agent/src`, its own jar; 8.9) | `wingman.agent.Agent`, `Patcher`, `Hooks`, `Bridge`; in Wingman: `AgentGate`, `AgentLink` |
-| Network (`wingman.net`, no game classes) | `Roster` (pre-battle lobby), `Conn`, `RawIO`, `StreamIO`, `ChannelIO`, `Transport`, `Zip`, `Udp`, `HostSession`, `ClientLink`, `Msg`, `In`, `Out`, `NetStats`, `ModChannel` (other mods' messages), `InputBuffer` (steady controls), `Budget` (bandwidth limit), `Smoother` (smooth corrections, jitter buffer) |
+| Network (`wingman.net`, no game classes) | `Roster` (pre-battle lobby), `Conn`, `SecureIO` and `Crypt` (encryption), `RawIO`, `StreamIO`, `ChannelIO`, `Transport`, `Zip`, `Udp`, `HostSession`, `ClientLink`, `Msg`, `In`, `Out`, `NetStats`, `ModChannel` (other mods' messages), `InputBuffer` (steady controls), `Budget` (bandwidth limit), `Smoother` (smooth corrections, jitter buffer) |
 | Messages (`wingman.net`) | `Snapshot`, `SnapshotCodec`, `InputState`, `ShipSpawn`, `DamageState`, `Extras`, `Orders`, `BattleInfo`, `Lobby`, `ModList` |
 | Build | `build.sh`, `build.bat`, `tools/PatchNew.java`, `tools/PatchPackage.java`, `tools/stub/`, `dist/make.sh` |
 
@@ -91,6 +91,33 @@ Three constraints shape almost every detail:
 for each class a driver needs (`touch(i)`) and uses classic sockets (`StreamIO`, TCP_NODELAY, keep-alive, 5 s
 connect timeout) if they load, else NIO channels (`ChannelIO`), which use no `java.io` stream classes.
 `Transport.describe()` goes in the log. Tests can `force()` either.
+
+### 4.1b Encryption (`SecureIO`, `Crypt`)
+
+`SecureIO` is a `RawIO` laid over the real one (TCP or `ReliableUdp`), under `Conn`; there is no switch to turn it
+off. Only the JDK's own classes are used (`javax.crypto`, `java.security`, `BigInteger`; the sandbox allows them).
+`Crypt.check()` runs before the host accepts anyone: refused, the host doesn't open (`acceptError`).
+
+- **Opening** (byte layout in `SecureIO`): joiner sends magic, protocol, flags (password typed, by code), a random
+  number and a public value; host answers with its own number and public value; joiner sends its proof; host checks it,
+  then sends its own. Two round trips before `HELLO`. The host's end runs on the connection's reader thread, the
+  joiner's on the connect thread (10 s limit). A refusal is a code and a figure, turned into words by the joiner.
+- **Key agreement:** CPace over ffdhe3072 (RFC 7919). What both must know is a hash of the join password and, by a
+  code, the code's secret. A wrong password gives another key, so the proof fails; nothing sent helps guessing it
+  offline. Flags and every byte of the opening go into the keys, so none can be changed.
+- **Records** (TCP, and the stream over UDP): length (2) and AES-128-GCM data, 18 bytes more each, at most 16 KB.
+  Numbered by counting, a key per direction; one that doesn't open ends the connection ("damaged or tampered with").
+  Compression (4.3) happens before it.
+- **Datagrams** (4.4): token (plain), number (8), then kind and body sealed; 24 bytes more each. Numbers already seen,
+  or 1,024 behind the newest, are dropped. The host seals on its UDP sending thread, not the game's. The token comes
+  from the keys. A player's UDP address is followed only from a datagram that opened.
+- **`verified()`** (`ClientLink`, `HostSession.Player`, `Conn`): a password or a code was proven. With neither, the
+  traffic is encrypted but someone in control of the network could have posed as the host. Anything that needs trust
+  in the other side (the host's campaign) must ask for it.
+- **Older builds:** a protocol 69 joiner's plain `HELLO` gets a plain `REJECT` naming both versions; an older host
+  hangs up on us and the joiner is told to check versions.
+- **Not hidden:** that Wingman is being played, sizes and timing of packets, whether a password is set, and the
+  stream-over-UDP's own headers (someone on the way can always cut a connection, not read or change it).
 
 ### 4.2 Connections (`Conn`)
 
@@ -134,14 +161,14 @@ bytes through the inflater. Frame limits apply after inflating. Only `Zip` touch
 Position updates and controls go by UDP where it gets through; a lost datagram costs one update instead of a TCP
 stall. Everything else stays on TCP.
 
-- **Datagrams.** Every one starts with an 8-byte token and a kind byte. Joiner → host: `HELLO`, `ACK` (epoch,
+- **Datagrams.** Every one starts with an 8-byte token; the rest is sealed (4.1b). Inside, a kind byte first. Joiner → host: `HELLO`, `ACK` (epoch,
   tick), `INPUT` (epoch, tick, controls). Host → joiner: `PONG`, `UPDATE` (tick, piece, pieces, data; pieces of at
   most 1,100 bytes, at most 255; the joiner keeps pieces for the newest 8 ticks).
 - **Setup over TCP.** After `WELCOME`, `UDP_OFFER` (token, port). The joiner sends UDP hellos (every 250 ms for
   10 s, then every 5 s) until a `PONG`, then `UDP_READY`. The host switches that player to UDP and sends
   `UDP_MODE 1`.
 - **Unknown tokens get no answer**, so the port can't be used to bounce traffic. The host follows the address a
-  valid token comes from.
+  valid (opened) datagram comes from.
 - **Choosing the road per player** (`HostSession.broadcastUpdate`): UDP while acks are under 3 s old (a gap in the
   host's own sending is excused); otherwise TCP with `UDP_MODE 0` and a full update; back to UDP after 5 s if a
   datagram was heard in the last 0.5 s.
@@ -157,8 +184,9 @@ host frame.
 - **At the door** (`admit`, on the accepting thread, before a `Conn` exists): at most 16 connections not yet let
   in, 4 from one address; each arrival sweeps out closed ones and ones silent for 5 s. Works where `pump()`
   doesn't run (the campaign map).
-- **Handshake order:** first message must be `HELLO`; protocol version; game build; password lockout (3 wrong
-  non-empty passwords from one address → 30 s between tries; cleared on success); password; ban (names kicked
+- **Handshake order:** the encrypted opening (4.1b), which asks for the password: lockout (3 wrong passwords or
+  codes from one address → 30 s between tries; cleared on success), then the proof. After it, the first message must
+  be `HELLO`; protocol version; game build; ban (names kicked
   this session); mod list (`ModList.differences`, up to 10 lines); reconnect replacement; player cap (host
   counts as one). Rejections send `REJECT` and close after 500 ms.
 - **Names:** `cleanName` drops control, C1, zero-width, line-separator, bidi and BOM characters, collapses spaces
@@ -175,20 +203,20 @@ host frame.
   departures are posted to other mods on `wingman:joined` / `wingman:left`.
 
 `ClientLink` is the joiner's single connection, a singleton shared by the title screen and the battle. It
-connects on its own thread, sends `HELLO` (protocol, name, mod list, game build, password), handles UDP setup in
+connects on its own thread, sends `HELLO` (protocol, name, mod list, game build), handles UDP setup in
 its tap, and offers `sendControls`, `ack`, `pollUpdate`. The tap also takes `MOD` (into `ModChannel`, for other
 mods; see `docs/MOD_API.md`), `INPUT_MODE` (steady controls on or off), and reads the host's name from `WELCOME`.
 
 ### 4.6 Messages
 
-Protocol version 65 (`Msg.PROTOCOL_VERSION`; 65 since ships carry the host's ship id and the channels 77-81 below
+Protocol version 70 (`Msg.PROTOCOL_VERSION`; 70 since the connection is encrypted; 65 since ships carry the host's ship id and the channels 77-81 below
 came; 64 when turret angles, shield facing and missile headings went to 65536 steps a turn); host and joiner must match. Payloads are packed with `Out`/`In`:
 big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per character. Every read checks bounds
 (`IOException("message cut short")`).
 
 | Id | Name | Direction | Carries |
 | --- | --- | --- | --- |
-| 1 | HELLO | joiner → host | protocol, name, mod list, game build, password |
+| 1 | HELLO | joiner → host | protocol, name, mod list, game build |
 | 2 | INPUT | joiner → host | controls (`InputState`), with up to 8 held keys that mods' scripts for the joiner's ship ask about (8.9) |
 | 3 | SYNC_REQ | joiner → host | send me everything |
 | 4 | CLAIM | joiner → host | claim number, ship id |
@@ -1664,7 +1692,7 @@ Needs the agent on the host.
   other Wingman campaign scripts run in a copy (`MapCopy.isCopy`).
 - **Any failure** goes back to the title screen lobby, still connected.
 - **What it doesn't protect against:** code inside mods both players have can still be reached through data, data can
-  hang the game, and the link isn't encrypted, so someone on the way could swap the campaign.
+  hang the game. The link is encrypted (4.1b), but only a `verified()` one proves the campaign is really the host's.
 - **Not there yet:** other fleets, planets and the date moving (REFRESH asks for a new copy), report, chat and ship
   choice on the map, comparing the save list before and after.
 
@@ -1730,7 +1758,7 @@ Adding a setting: a row in `ITEMS` and the field, `fromFile`, `get` and `set` in
 **Files in `saves/common`** (the game adds `.data`): `wingman_settings` (in-game changes), `wingman_join` (address,
 name, password), `wingman_seen` (how-to shown), `wingman_ship` (last ship), `wingman_systems` (system and objective
 safety list), `wingman_compat` (report evidence), `wingman_movers` (ship systems learned to jump or burst),
-`wingman_ui_state` (panels minimized or not). Passwords are stored as plain text.
+`wingman_ui_state` (panels minimized or not). Passwords are stored as plain text. `wingman_code_secret` is the secret in this PC's join codes.
 
 **Diagnostics** (detailed log on): `NetStats` (bytes per message type, before and after compression, every 30 s),
 `Prof` (time per part of the frame, host and joiner), and the `Wingman` lines named throughout this document.
@@ -1776,7 +1804,7 @@ can't be made with it breaks the chain and the game picks its own. Log: host "wr
 seed", joiner "cut as on the host / cut here". Same cut needs the same outline (armor and earlier cuts match) and
 the same float maths (same Java).
 
-**Not covered:** encryption (all traffic is plain; play over a private VPN); objectives created mid-battle; mods that
+**Not covered:** objectives created mid-battle; mods that
 keep overriding every ship's AI; ship types created at runtime from the campaign.
 
 ---
@@ -1795,6 +1823,8 @@ keep overriding every ship's AI; ship types created at runtime from the campaign
     controls ordering, lobby, battlefield and campaign data.
   - `DataTest`: the plain data codec (round trips, refusals of objects, non-text keys, cycles, depth and size, 3,000
     damaged inputs), and round trips of the campaign copy, after-action report, aftermath and roster.
+  - `SecureTest`: the encrypted opening and what follows with someone in between who listens, changes and repeats
+    (TCP and UDP), fake hosts, refusals, codes, older builds.
   - `SyncBench` (not a pass/fail test): bandwidth (TCP compressed, UDP with headers, raw by kind) and joiner
     smoothness (distance from the host's positions one delay ago, and jitter) on a simulated battle through the
     real codec and a model of the joiner's motion. Arguments: `rate`, `seconds`, `delayMs`, `jitterMs`, `ships`,

@@ -365,9 +365,9 @@ you play.
 
 - **Hosting opens a network port.** While you host, anyone who can reach your PC on port 24816 can try to
   join. Without a password, they get in.
-- **The connection is not encrypted, and players are not verified.** A name is just text. The join password
-  crosses the network as plain text, so anyone on the same network could see it. Playing over a private
-  virtual LAN (Radmin VPN, Tailscale, ZeroTier) is much safer than forwarding a port on your router.
+- **The connection is encrypted, but names are just text.** Nobody on the way can read or change what is sent, and
+  the join password itself is never sent. Without a password or a join code, though, nothing proves who is at the
+  other end. Set a password.
 - **Your addresses are shared.** Joiners know the host's address and the host's PC sees theirs. Wingman keeps
   IP addresses out of `starsector.log` (player names are in it), but other mods may not: glance over a log
   before posting it anywhere public.
@@ -379,7 +379,7 @@ you play.
   damage, they don't make it safe to play with strangers.
 - **The mod has not been independently security-audited.**
 
-**Only play with people you know and trust.** Set a password, prefer a private virtual LAN, and close the game
+**Only play with people you know and trust.** Set a password, and close the game
 or switch hosting off ("Friends can join my battles") when you are done.
 
 **Disclaimer.** This mod is provided "as is", without warranty of any kind, as stated in its licence. The
