@@ -4,6 +4,15 @@
 
 Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **Test, off by default: ride along on the host's campaign map.** The host turns on "Test: friends can see my
+  campaign map", the friend turns on "Test: offer me the host's campaign map". The lobby then has a SEE THE MAP
+  button: the friend's game gets a copy of the host's whole campaign, follows the host's fleet on it, goes into
+  battles from the map and comes back to it. Every mod must match, utility mods too, and the host must be paused on
+  the map while it is packed. The copy is never saved. Friends are asked once per host, because opening someone's
+  campaign means trusting them. Only the host's fleet moves for now: planets, other fleets and the date stay as they
+  were until REFRESH, and the report, chat and ship choice are still in the lobby on the title screen. Use it only on
+  your own network or over a VPN: Wingman's connection isn't encrypted yet. Tried with two games on
+  one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
 - **Station and multi-section ship parts match the host's** (AoTD's Star Citadel, any station, modular ships). When a
   section dies the game rolls dice for it to break off, and an armed one takes the armour plates touching it along.
   Every PC rolled its own, so sections were gone on one screen and in place on another. Now only the host rolls;

@@ -890,10 +890,15 @@ public class WingmanClientPlugin extends BaseEveryFrameCombatPlugin {
             if (!(ui instanceof com.fs.starfarer.combat.CombatState) || !(engine instanceof com.fs.starfarer.combat.CombatEngine)) return false;
             com.fs.starfarer.combat.CombatEngine ce = (com.fs.starfarer.combat.CombatEngine) engine;
             String back = ce.getStateToReturnTo();
-            if (!com.fs.starfarer.title.TitleScreenState.STATE_ID.equals(back)) return false; // only a battle started from the title screen
+            boolean map = MapCopy.CAMPAIGN.equals(back) && MapCopy.isCopy(); // joined from the host's map: back to it
+            if (!map && !com.fs.starfarer.title.TitleScreenState.STATE_ID.equals(back)) return false; // only a battle started from the title screen
             ce.doEndOfCombatProcessing();
+            if (map) {
+                com.fs.state.AppDriver.getInstance().getSession().remove(MapCopy.RESULT); // nothing on the map waits for it
+                MapCopy.holdAutosave(); // (a long battle would have it come due the moment we are back)
+            }
             ((com.fs.starfarer.combat.CombatState) ui).goToState(back);
-            Global.getLogger(WingmanClientPlugin.class).info("Wingman: leaving the battle straight to the lobby (no results screen)");
+            Global.getLogger(WingmanClientPlugin.class).info("Wingman: leaving the battle straight to the " + (map ? "host's map" : "lobby") + " (no results screen)");
             return true;
         } catch (Throwable t) {
             Global.getLogger(WingmanClientPlugin.class).warn("Wingman: could not skip the results screen; leaving the usual way", t);

@@ -323,6 +323,8 @@ You do not need to change anything to play. The defaults aim for the smoothest p
 | Instant ship transfer | off | Transfer Command takes every player (host and friends) straight into the chosen ship, without the command shuttle. |
 | Friends can fly automated ships | off | Friends can take automated ships (no crew, such as Remnant hulls) with Transfer Command or in the lobby. The host still can't, as in single player. |
 | Friends can connect on the campaign map | on | Friends connect as soon as you load a save, see your fleet and pick their ships. Off: only once a battle starts. |
+| Test: friends can see my campaign map | off | Host: friends who ask get a copy of your whole campaign and ride along on the map. They could read everything in it. |
+| Test: offer me the host's campaign map | off | Joiner: a SEE THE MAP button in the lobby when the host shares theirs. Only for hosts you trust, on your own network or a VPN. |
 | Mod list check | content | content: mods must match except utility mods. all: every mod. off: no check. |
 | Port | 24816 | Must be the same for everyone. |
 
@@ -643,6 +645,10 @@ passed over as older than one already in.
 
 ## 11. Known limits
 
+- Seeing the host's campaign map is a test and off by default. Every mod must match, utility mods too, and the host
+  must be paused on the map with nothing open while it is packed. Only the host's fleet moves: press REFRESH for
+  everything else. The report, chat and ship choice are in the lobby on the title screen. Leave with LEAVE THE MAP or
+  Esc twice.
 - This is a beta. Most play so far has been two players; four is the design target.
 - The settings page, the compact update format, compression, UDP and fleet-wide skills have had little
   play yet. If something is off, the switches in the settings page turn each of them off.

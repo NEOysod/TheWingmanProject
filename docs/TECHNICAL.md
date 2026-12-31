@@ -47,6 +47,7 @@ Three constraints shape almost every detail:
 | Title screen and joining | `WingmanTitlePlugin`, `JoinForm`, `SavedJoin`, `JoinSetup`, `TitleLauncher`, `data/missions/wingman_join/MissionDefinition.java` |
 | Settings and output | `WingmanConfig`, `Settings`, `Panel`, `PlayerTags`, `Ui`, `Dbg`, `Prof`, `Mods` |
 | Campaign | `WingmanModPlugin`, `CampaignLobby` (the pre-battle lobby), `CampaignPlayerList` (the host's player list on the map, setting `playerList`), `Hosting` (opens the session with the saved settings, for a battle, the lobby or another mod) |
+| The host's map on a joiner's PC (9.1, test) | `MapHost` (packs and sends), `MapJoin` (asks, consents, opens), `MapCopy` (the reader, its strict list, save protection), `MapScreen` (runs in the copy), `MapState`; messages `net/MapShare` |
 | For other mods | `wingman.api.WingmanAPI` (see `docs/MOD_API.md`), `PilotMarks` (who flies what, written on ships) |
 | Optional agent (`agent/src`, its own jar; 8.9) | `wingman.agent.Agent`, `Patcher`, `Hooks`, `Bridge`; in Wingman: `AgentGate`, `AgentLink` |
 | Network (`wingman.net`, no game classes) | `Roster` (pre-battle lobby), `Conn`, `RawIO`, `StreamIO`, `ChannelIO`, `Transport`, `Zip`, `Udp`, `HostSession`, `ClientLink`, `Msg`, `In`, `Out`, `NetStats`, `ModChannel` (other mods' messages), `InputBuffer` (steady controls), `Budget` (bandwidth limit), `Smoother` (smooth corrections, jitter buffer) |
@@ -272,6 +273,12 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
   `DESPAWN` carries one more byte), sends this when its slot is gone (then it is in `wrecks`, followed but left out of
   `CHECK`'s count), and a second `DESPAWN` when it is gone. Late joiners get dead sections built, made dead quietly
   (`DESPAWN_WRECKED`) and cut loose. Older builds read none of it.
+- **The host's map (`net/MapShare`; 9.1):** `MAP_JOIN` (92, joiner → host): a word (0 ask, 1 stop, 2 opened, 3 failed,
+  4 never mind) and a short reason. `MAP_OFFER` (93, host → joiner): status (0 wait, 1 coming, 2 no, 3 over), text, the
+  packing's number, packed and full size. `MAP_PIECE` (94): the packing's number, piece number, up to 64 KB; at most
+  four wait in the connection's queue so other messages aren't held up. `MAP_STATE` (95): the host's place, what they
+  are doing, date, paused, position and facing. `Roster` ends with one more byte: the host shares the map. Older
+  builds read none of it. The joiner keeps nothing it didn't ask for.
 - **Ramming wrecks (`net/Nudge`):** while our own ship is at a wreck and has knocked it, the joiner's own collision
   moves it, with a light pull to the host's place, until 0.3 s and a round trip after the last knock. A wreck the host
   doesn't have is given no collisions after 3 s (`passGhostWrecks`).
@@ -1244,7 +1251,7 @@ data; mods' battle scripts that read them would crash.
   set-up to leaving), note keys asked for and not there. On leaving, the log lists them with counts, split into
   "the host has these, but they aren't plain data" (in the copy's left-out list) and "not in the copy".
 - **Not possible:** a player character where the game has none, markets, mods' own objects (anything not plain
-  data), the date itself (the game's clock can't be set).
+  data), the date itself (left alone, though `CampaignClockAPI.set` can set it).
 
 ### 8.3b Who ships and fleets are (mimics, bosses, special officers)
 
@@ -1634,6 +1641,33 @@ Needs the agent on the host.
 - **`JoinForm`** takes every key while open (address, name, password; Tab, Backspace, Delete, Ctrl+V); `SavedJoin`
   stores the last values.
 
+### 9.1 The host's campaign map on a joiner's PC (settings `mapShare` and `mapJoin`, both off; a test)
+
+- **Host (`MapHost`):** only when asked, `mapShare` on, every mod the same (utility ones too), and the campaign paused
+  with no dialog, menu or core screen: other mods' `beforeGameSave`, the game's own writer to memory (gzip),
+  `afterGameSave`. No file is written. This PC's folder names are replaced with "." on the way (`NoPaths`). Then the
+  pieces, and the fleet's place each frame.
+- **Consent (`MapJoin`):** once per host. Only a hash of what was typed to reach them is kept.
+- **Opening (`MapCopy.open`):** the game sets no filter on its save reader, so ours never uses that reader: a separate
+  one that refuses every class except `com.fs.*`, classes from the enabled mods' own loaders, and a short list of plain
+  Java ones (`PLAIN`). It is tried on a class it must refuse before each use, and unpacking stops at the size announced
+  (`Limit`). Then the game's own steps after a load. Done from an invisible title screen panel, not from a combat plugin
+  (that crashed the title screen).
+- **Never saved:** the copy's save folder has a name no system accepts, set on opening and again in `beforeGameSave`, so
+  the game's own error path refuses every save. The autosave timer is held back too. Don't throw from
+  `beforeGameSave`: that crashes the game.
+- **On the map (`MapScreen`):** always paused, the game's own interface hidden and its keys taken, the player fleet put
+  where the host's is. Dialogs mods open are closed; more than five in 20 s leaves the map. A battle starts with
+  `TitleLauncher.startFromMap`, and `straightOut` returns to the map (the
+  game's own Exit in a battle goes to the lobby). The countdown starts with `BATTLE_INFO`, not the roster (`MapBattle`).
+  A place come to later gets its first moment (`MapCopy.wake`), or its planets aren't drawn. Esc twice leaves. No hosting, stand-in campaign or
+  other Wingman campaign scripts run in a copy (`MapCopy.isCopy`).
+- **Any failure** goes back to the title screen lobby, still connected.
+- **What it doesn't protect against:** code inside mods both players have can still be reached through data, data can
+  hang the game, and the link isn't encrypted, so someone on the way could swap the campaign.
+- **Not there yet:** other fleets, planets and the date moving (REFRESH asks for a new copy), report, chat and ship
+  choice on the map, comparing the save list before and after.
+
 ---
 
 ## 10. Settings and saved files
@@ -1652,6 +1686,8 @@ Adding a setting: a row in `ITEMS` and the field, `fromFile`, `get` and `set` in
 | `maxShipSize` | CAPITAL_SHIP | host | yes | Largest hull a joiner may fly |
 | `readyCheck` | true | host | no | Hold the battle while everyone chooses a ship, then until everyone is ready |
 | `campaignLobby` | true | host | no | Open the session on the campaign map: friends connect and pick ships before a battle (6.5) |
+| `mapShare` | false | host | yes | Test: friends who ask get a copy of the campaign and ride along (9.1) |
+| `mapJoin` | false | joiner | yes | Test: the lobby offers the host's map (9.1) |
 | `friendRefit` | true | host | yes | Friends may refit the ship they picked while the host is docked at a market (6.8) |
 | `friendRefitReopen` | true | host | yes | After a friend's refit accepted under the refit screen is done, that screen opens again on the ship (6.8) |
 | `hostTethering` | false | host | yes | If a script moves the host's controls into an enemy ship, the host is put back in their own and the log names the script (dev mode excepted) |
@@ -1769,6 +1805,11 @@ keep overriding every ship's AI; ship types created at runtime from the campaign
     uneven frames), and pushes and knocks (`shoved`, `knocked`).
   - `wingman.JumpTest` (in `test/wingman`): the own ship's jump handling against a simulated Phase Skimmer: the
     same moment, a frame apart, 150 ms apart, a jump the host's update doesn't show as one, a jump on one side only.
+  - `wingman.MapTest`: the host's map without the game: messages, receiving (unasked, out of order, too much), folder
+    names left out, the unpacking limit, the strict list, and 9 MB over a real connection. On Java 9 or newer the reader
+    library needs `--add-opens java.base/<package>=ALL-UNNAMED` for `java.util`, `java.util.concurrent`, `java.lang`,
+    `java.lang.reflect`, `java.text` and `java.io`, and the same for `java.desktop`'s `java.awt`, `java.awt.font`,
+    `javax.swing` and `javax.swing.plaf`.
   - `AttackTest` (`-Xmx512m`): junk, oversized and half-sent frames, compression bombs, hello fuzzing, name
     spoofing, password guessing, connection and message floods, UDP junk, 30,000 mangled inputs for each of 13
     decoders, impossible numbers; an honest player must stay served throughout.

@@ -52,6 +52,8 @@ public final class WingmanConfig {
     /** Host: open the co-op session on the campaign map, so friends can connect and pick ships before a battle. */
     public boolean campaignLobby = true;
     /** Host: friends may refit the ship they picked while the host is docked at a market (the host accepts each refit). */
+    /** Host: friends may open a copy of this campaign's map. Joiner: offer to open the host's. Both off by default. */
+    public boolean mapShare, mapJoin;
     public boolean friendRefit = true;
     /** Host: after a friend's refit accepted under the refit screen is done, that screen opens again on the ship. */
     /** An officer the host links to a friend may learn every combat skill, all elite (the game's own per-officer caps). */
@@ -201,6 +203,8 @@ public final class WingmanConfig {
             c.ownShipChecks = j.optBoolean("ownShipChecks", c.ownShipChecks);
             c.autoJoin = j.optBoolean("autoJoin", c.autoJoin);
             c.campaignLobby = j.optBoolean("campaignLobby", c.campaignLobby);
+            c.mapShare = j.optBoolean("mapShare", c.mapShare);
+            c.mapJoin = j.optBoolean("mapJoin", c.mapJoin);
             c.friendRefit = j.optBoolean("friendRefit", c.friendRefit);
             c.friendRefitReopen = j.optBoolean("friendRefitReopen", c.friendRefitReopen);
             c.linkedOfficerLevelCap = j.optBoolean("linkedOfficerLevelCap", c.linkedOfficerLevelCap);
@@ -276,6 +280,8 @@ public final class WingmanConfig {
         if ("predictOwnShip".equals(key)) return String.valueOf(predictOwnShip);
         if ("autoJoin".equals(key)) return String.valueOf(autoJoin);
         if ("campaignLobby".equals(key)) return String.valueOf(campaignLobby);
+        if ("mapShare".equals(key)) return String.valueOf(mapShare);
+        if ("mapJoin".equals(key)) return String.valueOf(mapJoin);
         if ("friendRefit".equals(key)) return String.valueOf(friendRefit);
         if ("friendRefitReopen".equals(key)) return String.valueOf(friendRefitReopen);
         if ("linkedOfficerLevelCap".equals(key)) return String.valueOf(linkedOfficerLevelCap);
@@ -348,6 +354,8 @@ public final class WingmanConfig {
             else if ("predictOwnShip".equals(key)) predictOwnShip = yes(value);
             else if ("autoJoin".equals(key)) autoJoin = yes(value);
             else if ("campaignLobby".equals(key)) campaignLobby = yes(value);
+            else if ("mapShare".equals(key)) mapShare = yes(value);
+            else if ("mapJoin".equals(key)) mapJoin = yes(value);
             else if ("friendRefit".equals(key)) friendRefit = yes(value);
             else if ("friendRefitReopen".equals(key)) friendRefitReopen = yes(value);
             else if ("linkedOfficerLevelCap".equals(key)) linkedOfficerLevelCap = yes(value);

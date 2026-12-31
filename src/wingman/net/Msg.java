@@ -157,6 +157,15 @@ public final class Msg {
      * more byte, which says the host keeps track of it; older builds read neither.)
      */
     public static final byte MODULE_LOOSE = 91;
+    // ---- the host's campaign map on a joiner's PC (see MapShare); nothing is sent until the joiner asks ----
+    /** joiner -> host: byte what (MapShare.ASK, STOP, OPENED, FAILED, NEVERMIND), UTF why. */
+    public static final byte MAP_JOIN = 92;
+    /** host -> joiner: how the map is coming along, or that it is over (MapShare.Offer). */
+    public static final byte MAP_OFFER = 93;
+    /** host -> joiner: int id, int index, a piece of the packed campaign (MapShare.PIECE bytes, the last one fewer). */
+    public static final byte MAP_PIECE = 94;
+    /** host -> joiner, only while they have the map open: where the host's fleet is and what it does (MapShare.Where). */
+    public static final byte MAP_STATE = 95;
     public static final byte FLEET = 60;        // host -> joiner: one campaign fleet in the battle (FleetInfo), before the first SPAWN of a ship of it
     public static final byte[] EMPTY = new byte[0];
 

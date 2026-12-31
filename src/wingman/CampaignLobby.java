@@ -63,6 +63,7 @@ final class CampaignLobby implements EveryFrameScript {
             }
             for (String line : WingmanAPI.pump()) say("Co-op: " + line);
             handlePicks(s, cfg, true);
+            MapHost.frame(s, cfg);
             OfficerLinks.afterScreen(); // the fleet view refreshed after an officer moved under an open screen
             FriendRefit.advance(s, cfg);
             WishList.advance(s);
@@ -186,6 +187,7 @@ final class CampaignLobby implements EveryFrameScript {
         r.hostName = cfg.playerName;
         r.hostState = state;
         r.maxShipSize = cfg.maxShipSize;
+        r.mapShared = state == 0 && MapHost.offered(cfg);
         r.refitMarket = state == 0 ? FriendRefit.availableAt(cfg) : "";
         for (HostSession.Player p : s.getPlayers()) {
             Roster.Player rp = new Roster.Player();
@@ -356,7 +358,7 @@ final class CampaignLobby implements EveryFrameScript {
 
     /** What the joiners would see, to send it again only when it changed. */
     private static String signature(Roster r) {
-        StringBuilder sb = new StringBuilder(r.hostState + "|" + r.maxShipSize + "|" + r.refitMarket + "|");
+        StringBuilder sb = new StringBuilder(r.hostState + "|" + r.maxShipSize + "|" + r.refitMarket + "|" + r.mapShared + "|");
         for (Roster.Player p : r.players) sb.append(p.name).append(',');
         for (Roster.Member m : r.members) sb.append(m.id).append(':').append(m.cr).append(':').append(m.flags).append(':').append(m.pickedBy).append(';');
         return sb.toString();

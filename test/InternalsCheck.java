@@ -56,6 +56,7 @@ public class InternalsCheck {
 
     static Class<?> type(String n) throws Exception {
         if (n.equals("int")) return int.class;
+        if (n.equals("long")) return long.class;
         if (n.equals("float")) return float.class;
         if (n.equals("boolean")) return boolean.class;
         if (n.equals("Object[]")) return Object[].class;
@@ -166,6 +167,29 @@ public class InternalsCheck {
         // the agent (Patcher.engineRules, Launch)
         hasMethod("agent Ship.advance", "com.fs.starfarer.combat.entities.Ship", "advance", "void", "float");
         hasClass("agent main class", "com.fs.starfarer.StarfarerLauncher");
+
+        // MapCopy, MapScreen, TitleLauncher.startFromMap: the host's campaign map on a joiner's PC
+        String manager = "com.fs.starfarer.campaign.save.CampaignGameManager", xs = "com.thoughtworks.xstream.XStream";
+        String engine = "com.fs.starfarer.campaign.CampaignEngine", map = "com.fs.starfarer.campaign.CampaignState";
+        String tick = "com.fs.starfarer.util.o" + os(255) + ".new", marks = "com.fs.starfarer.String.F", tex = "com.fs.graphics.void";
+        hasField("MapCopy shared reader", manager, "String", xs, true);
+        hasMethod("MapCopy reader", manager, "new", xs, "java.lang.String");
+        hasMethod("MapCopy autosave timer", manager, "o00000", "void", "long");
+        hasMethod("MapCopy loading begins", marks, "\u00f400000", "void");
+        hasMethod("MapCopy loading ends", marks, "return", "void");
+        hasMethod("MapCopy textures late", tex, "super", "void", "boolean");
+        hasMethod("MapCopy textures load", tex, "\u00d300000", "void");
+        hasMethod("MapCopy mods' loader", "com.fs.starfarer.loading.scripts.ScriptStore", "\u00f400000", "org.codehaus.janino.JavaSourceClassLoader");
+        hasMethod("MapCopy first moment", engine, "advance", "void", "float", tick);
+        hasMethod("MapCopy place's first moment", "com.fs.starfarer.campaign.BaseLocation", "advanceEvenIfPaused", "void", "float", tick);
+        hasMethod("MapCopy engine", engine, "resetInstance", "void");
+        hasMethod("MapCopy engine", engine, "setInstance", "void", engine);
+        hasMethod("MapCopy save folder", engine, "setSaveDirName", "void", "java.lang.String");
+        hasMethod("MapCopy map", map, "setEngine", "void", engine);
+        hasMethod("MapCopy interface", map, "setHideUI", "void", "boolean");
+        hasMethod("MapScreen into battle", "com.fs.starfarer.title.C.for", "load", "void");
+        hasMethod("MapScreen into battle", "com.fs.starfarer.title.C.for", "finishRefitOnAllShips", "void");
+        hasMethod("MapScreen back to the map", "com.fs.starfarer.combat.CombatEngine", "setStateToReturnTo", "void", "java.lang.String");
 
         System.out.println(fails == 0 ? "INTERNALS OK" : fails + " INTERNALS FAILED");
         if (fails != 0) System.exit(1);
