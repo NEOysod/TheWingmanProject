@@ -49,7 +49,8 @@ Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds can't
 - **Ramming wrecks as a joiner.** A wreck was put back in its place every frame while you pushed it, as if nothing
   could move it, and threw your ship about. It now gives way as on the host. Wrecks the host doesn't have (broken-off
   sections used to be some) no longer block you.
-- **Long button labels stay inside their buttons.** PASTE ADDRESS and CLEAR ADDRESS broke onto a second line at 1280x720.
+- **Long button labels stay inside their buttons.** PASTE ADDRESS and CLEAR ADDRESS broke onto a second line at 1280x720. A long
+  ship name in a window's title bar is cut short instead of running out of it.
 - **Codex open when auto-join starts a battle: no more softlock.** The battle started over the open codex, the game
   went on thinking it was open, and afterwards the title screen took no clicks. The codex is now closed first; with
   another window open (settings, load game), auto-join waits for you to close it.

@@ -243,7 +243,8 @@ final class Style {
             float nh = lineHeight(body());
             right = textRight(note, body(), DIM, right, top - (bar - nh) / 2f) - 12f;
         }
-        text(title == null ? "" : title, TITLE_FONT, ACCENT, x + PAD, top - (bar - th) / 2f, Math.max(40f, right - x - PAD));
+        float room = Math.max(40f, right - x - PAD);
+        text(Widgets.fit(title, TITLE_FONT, room), TITLE_FONT, ACCENT, x + PAD, top - (bar - th) / 2f, room); // (one line: cut, not wrapped out of the bar)
         return top - bar;
     }
 
