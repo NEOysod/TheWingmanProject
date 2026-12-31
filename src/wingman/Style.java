@@ -287,7 +287,7 @@ final class Style {
         Color edge = !enabled ? new Color(120, 120, 120, 80) : over ? c : alpha(c, 150);
         Color back = !enabled ? alpha(c, 8) : over ? alpha(c, 60) : alpha(c, 22);
         frame(x, y, w, h, back, edge, 6f);
-        String font = h >= 30f ? TITLE_FONT : SMALL_FONT;
+        String font = h >= 30f && width(text, TITLE_FONT) <= w - 8f ? TITLE_FONT : SMALL_FONT; // (a label too long for its button is set smaller, not on two lines)
         String t = font == SMALL_FONT ? text.toUpperCase() : text;
         float tw = Math.min(w - 8f, width(t, font)), th = lineHeight(font);
         text(t, font, enabled ? (over ? Color.WHITE : c) : DIM, x + (w - tw) / 2f, y + (h + th) / 2f, w);
