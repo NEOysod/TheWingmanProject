@@ -209,7 +209,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
         if (cfg == null) cfg = WingmanConfig.load();
         form.load(cfg.playerName);
         connectedRaw = form.address.toString().trim();
-        connectedTo = connectedRaw;
+        connectedTo = JoinForm.place(connectedRaw);
         connectedName = form.name().trim();
         if (lastState != ClientLink.State.CONNECTING) welcomed = true; // the host let us in before the battle
     }
@@ -690,7 +690,7 @@ public class WingmanTitlePlugin extends BaseEveryFrameCombatPlugin {
             launchFailed = false;
             form.save();
             cfg = WingmanConfig.load(); // now carries what was just typed
-            connectedTo = cfg.hostAddress + (cfg.port == 24816 ? "" : ":" + cfg.port);
+            connectedTo = wingman.net.JoinCode.looksLikeCode(cfg.hostAddress) ? JoinForm.place(cfg.hostAddress) : cfg.hostAddress + (cfg.port == 24816 ? "" : ":" + cfg.port);
             hostLine = "";
             form.status = "";
             lastState = ClientLink.State.IDLE;

@@ -406,7 +406,8 @@ and gives friends their public address. Set a password.
 **By join code, with no virtual LAN, tunnel or port forward.** While you host, the CO-OP panel on the map (top
 right) has COPY JOIN CODE: it copies a code like `WM3xK9...` (about 45 letters and digits) holding your IPv6 address, the public IPv4
 address and port your router shows (asked of a public STUN server), and a secret that proves to both games that
-they are talking to each other. Give it only to friends. Friends paste it (Ctrl+V) where the host
+they are talking to each other. Give it only to friends. If it got to someone else, click NEW CODE twice: the old code stops
+working and a new one is copied (players already in stay, but need it to come back). Friends paste it (Ctrl+V) where the host
 address goes and press CONNECT.
 - If your router lets them straight in (many do for IPv6), that's it.
 - If not, after a few seconds their game shows **their own code** with COPY MY CODE. They send it to you; you

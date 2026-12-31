@@ -80,7 +80,6 @@ public class SecureTest {
     public static void main(String[] a) throws Exception {
         pieces();
         host = HostSession.getOrStart(PORT, 8, 20, "Host", new ModList(), HostSession.MOD_CHECK_OFF);
-        final List<String> events = new ArrayList<String>();
         daemon(new Runnable() { public void run() { while (pumping) { synchronized (host) { synchronized (events) { events.addAll(host.pump()); } } try { Thread.sleep(3); } catch (InterruptedException e) { return; } } } });
         Middle mid = new Middle(PORT + 1, PORT);
         ClientLink l = ClientLink.get();
@@ -205,14 +204,36 @@ public class SecureTest {
         check("a code from an older Wingman is explained (" + l.getError() + ")", l.getError().contains("older Wingman"));
         clearWaits();
 
+        // who a wrong password counts against
+        String home = HostSession.guesser("/2a02:1234:5678:9a01:1:2:3:4:50000");
+        check("a home's IPv6 addresses count as one, however Java writes them", home.equals(HostSession.guesser("/[2a02:1234:5678:9aff:9:8:7:6]:4 (UDP only)")) && home.equals(HostSession.guesser("name/2a02:1234:5678:9a01:0:0:0:1:7")));
+        check("another home's do not", !home.equals(HostSession.guesser("/2a02:1234:5678:9b01:1:2:3:4:50000")));
+        check("virtual LANs, Teredo and this network count each PC", !HostSession.guesser("/fdfd:0:0:0:0:0:1a01:203:5").equals(HostSession.guesser("/fdfd:0:0:0:0:0:1a01:204:5"))
+                && !HostSession.guesser("/fe80:0:0:0:1:2:3:4%eth0:5").equals(HostSession.guesser("/fe80:0:0:0:1:2:3:5%eth0:5")) && !HostSession.guesser("/2001:0:1:2:3:4:5:6:9").equals(HostSession.guesser("/2001:0:1:2:3:4:5:7:9")));
+        check("IPv4 as before", HostSession.guesser("/26.1.2.3:50000").equals("26.1.2.3") && !HostSession.guesser("/26.1.2.4:1").equals("26.1.2.3"));
+
         older();
         datagramsOnTheWire(l);
+        cannotAccept();
 
         pumping = false;
         System.out.println(failed == 0 ? "SECURE TEST PASSED (" + checks + " checks)" : "SECURE TEST FAILED " + failed + " of " + checks);
         System.exit(failed == 0 ? 0 : 1);
     }
 
+    /** Encryption refused by the game: the host is told, once, and joiners are not left waiting. */
+    static void cannotAccept() throws Exception {
+        java.lang.reflect.Field f = HostSession.class.getDeclaredField("server"); f.setAccessible(true);
+        RawIO.Listener door = (RawIO.Listener) f.get(host);
+        synchronized (events) { events.clear(); }
+        host.cannotAccept(door, "the game doesn't allow it");
+        host.cannotAccept(door, "the game doesn't allow it");
+        Thread.sleep(300);
+        synchronized (events) { check("the host is told once that friends can't connect " + events, events.toString().split("can't connect to you").length == 2); }
+        check("and the door is shut", door.isClosed() && host.acceptError != null);
+    }
+
+    static final List<String> events = new ArrayList<String>();
     static HostSession.Player player() throws Exception {
         for (int i = 0; i < 500; i++) { synchronized (host) { if (!host.getPlayers().isEmpty()) return host.getPlayers().get(0); } Thread.sleep(5); }
         throw new IllegalStateException("nobody joined");
