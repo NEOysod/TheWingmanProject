@@ -40,7 +40,10 @@ final class MapHost {
     private static final Map<Integer, Guest> guests = new HashMap<Integer, Guest>();
     /** The packings made of the campaign that is open: a joiner with one of these has this campaign. */
     private static final Set<String> packs = new HashSet<String>();
+    /** Without a password or a code nothing proves who is at the other end (see net/SecureIO). */
+    static final String NEEDS_PASSWORD = "The map needs a join password: the host sets one, and you join again with it.";
     private static int packIn;
+    private static boolean toldPassword;
     private static MapTell tell = new MapTell();
 
     /** This campaign is gone (another save, the title screen): whoever has or awaits its map is told. */
@@ -71,6 +74,12 @@ final class MapHost {
         for (HostSession.Player p : players) {
             for (Object[] w : p.mapWords) hear(p, (Integer) w[0], (String) w[1], cfg);
             p.mapWords.clear();
+        }
+        if (cfg.mapShare && !toldPassword) for (HostSession.Player p : players) {
+            if (p.verified()) continue;
+            toldPassword = true;
+            CampaignLobby.say("Co-op: set a join password to share your map (Ctrl+Shift+O). " + p.name + " joined without one, so they can't see it.");
+            break;
         }
         if (guests.isEmpty()) return;
         if (!cfg.mapShare) { over("The host stopped sharing their map."); return; }
@@ -138,6 +147,7 @@ final class MapHost {
     /** Why this player can't have the map, or null. */
     private static String refusal(HostSession.Player p, WingmanConfig cfg) {
         if (!cfg.mapShare) return "The host doesn't share their map.";
+        if (!p.verified()) return NEEDS_PASSWORD;
         if (!MapCopy.problem().isEmpty()) return "The host's game can't share its map: " + MapCopy.problem() + ".";
         List<String> diff = ModList.differences(Mods.enabled(), p.mods, true);
         if (diff.isEmpty()) return null;

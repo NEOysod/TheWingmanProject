@@ -2,15 +2,24 @@
 
 ## Next (on the test branch)
 
-Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
+Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **The connection is encrypted.** Everything between host and joiners, TCP and UDP, always, with nothing to set up.
+  Nobody on the way can read it, change it or send a copy of it again. The join password is no longer sent: both
+  games prove to each other that they know it, so a fake host learns nothing from you, and nobody can sit in between.
+  With no password it is still encrypted, but then nothing proves that who answers is really your friend: set a
+  password, or use a join code. **Join codes changed:** a host's code now carries a small secret that does the same
+  job as a password for checking who is there. Codes from older builds don't work any more, copy a new one; it stays
+  good after you restart the game. Typing a password for a game that has none is now refused, not ignored. Connecting
+  takes two more round trips; playing is as quick as before (a few microseconds a packet, 24 bytes more each).
+  It uses Java's own encryption, no added libraries.
 - **Test, off by default: ride along on the host's campaign map.** The host turns on "Test: friends can see my
   campaign map", the friend turns on "Test: offer me the host's campaign map". The lobby then has a SEE THE MAP
   button: the friend's game gets a copy of the host's whole campaign, follows the host's fleet on it, goes into
   battles from the map and comes back to it. Every mod must match, utility mods too, and the host must be paused on
   the map while it is packed. The copy is never saved. Friends are asked once per host, because opening someone's
-  campaign means trusting them. Use it only on your own network or over a VPN: Wingman's connection isn't encrypted
-  yet. Tried with two games on one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
+  campaign means trusting them. It needs a join password, or a join by a code from
+  this build: that proves the campaign really comes from the host. Tried with two games on one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
 - **The host's map keeps moving (test, not yet tried in a real game).** Planets, the date and the fleets the host can
   see now follow the host's game, whichever mod they come from. Something new that a friend's game can't make by
   itself is shown as a mark with its name. Markets, missions, and terrain such as new debris still need REFRESH.

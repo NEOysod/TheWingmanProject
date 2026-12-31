@@ -324,7 +324,7 @@ You do not need to change anything to play. The defaults aim for the smoothest p
 | Friends can fly automated ships | off | Friends can take automated ships (no crew, such as Remnant hulls) with Transfer Command or in the lobby. The host still can't, as in single player. |
 | Friends can connect on the campaign map | on | Friends connect as soon as you load a save, see your fleet and pick their ships. Off: only once a battle starts. |
 | Test: friends can see my campaign map | off | Host: friends who ask get a copy of your whole campaign and ride along on the map. They could read everything in it. |
-| Test: offer me the host's campaign map | off | Joiner: a SEE THE MAP button in the lobby when the host shares theirs. Only for hosts you trust, on your own network or a VPN. |
+| Test: offer me the host's campaign map | off | Joiner: a SEE THE MAP button in the lobby when the host shares theirs. Only for hosts you trust, and only with a join password or a join code. |
 | Mod list check | content | content: mods must match except utility mods. all: every mod. off: no check. |
 | Port | 24816 | Must be the same for everyone. |
 
@@ -404,8 +404,9 @@ needed.
 and gives friends their public address. Set a password.
 
 **By join code, with no virtual LAN, tunnel or port forward.** While you host, the CO-OP panel on the map (top
-right) has COPY JOIN CODE: it copies a code like `WM3xK9...` (about 35 letters and digits) holding your IPv6 address and the public IPv4
-address and port your router shows (asked of a public STUN server). Friends paste it (Ctrl+V) where the host
+right) has COPY JOIN CODE: it copies a code like `WM3xK9...` (about 45 letters and digits) holding your IPv6 address, the public IPv4
+address and port your router shows (asked of a public STUN server), and a secret that proves to both games that
+they are talking to each other. Give it only to friends. Friends paste it (Ctrl+V) where the host
 address goes and press CONNECT.
 - If your router lets them straight in (many do for IPv6), that's it.
 - If not, after a few seconds their game shows **their own code** with COPY MY CODE. They send it to you; you
@@ -422,6 +423,11 @@ connection. Joiners type the address with the port; when TCP can't reach the hos
 the connection is made by UDP alone, which carries everything TCP would. "Connect by UDP only (playit.gg)" in
 the joiner's settings skips the TCP try. The joiner's form then says "connected by UDP only". Set a password:
 anyone with the tunnel address can reach the port.
+
+**Is it safe from people listening in?** Everything is encrypted, by TCP and UDP, without setting anything up. With
+a password or a join code, both games also prove to each other that they know it (it is never sent), so nobody can
+pose as your host or sit in between. With neither, nobody can listen in, but nothing proves who answered: set a
+password.
 
 **Is UDP being used?** With the detailed log on, the joiner's log says "UDP in use" and the host's log
 lists, per player, how many updates went by UDP and by TCP.
@@ -610,6 +616,9 @@ only.
 | "Different game version" | Host and joiner are on different Starsector builds. |
 | "Your enabled mods don't match the host's" | The list shows what differs. Match the host's mods and versions. |
 | "Wrong password" / "needs a password" | Type the host's password into the CO-OP panel. |
+| "This game has no password, but you typed one" | Ask the host. If there really is none, empty the password box and connect again. |
+| "That join code isn't this host's any more" / "from an older Wingman" | Ask the host to press COPY JOIN CODE again and send you the new one. |
+| "It could not prove that it is your host" | Something other than your host answered. Check the address. On a network you don't know, someone may be in between. |
 | "Too many wrong passwords" | After 3 wrong passwords, a PC must wait 30 seconds before trying again. Check the password with the host, wait, and connect again. |
 | "Game is full" | The host can raise "Players, host included" in the settings. |
 | "Battlefield differs" | You joined before the host's battle had begun. Press Enter on the notice to hop out and back in. |

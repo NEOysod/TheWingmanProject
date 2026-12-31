@@ -61,7 +61,7 @@ final class Settings {
         ITEMS.add(new Item(0, "mapShare", "Test: friends can see my campaign map", HOST, true, YES_NO,
                 "On: friends who ask get a copy of your whole campaign and ride along on the map. They could read everything in it, hidden places too. Every mod must match. Your game stops for a moment while it is packed."));
         ITEMS.add(new Item(0, "mapJoin", "Test: offer me the host's campaign map", JOINER, true, YES_NO,
-                "On: the lobby gets a SEE THE MAP button when the host shares theirs. Only for hosts you trust, on your own network or a VPN. The copy is never saved."));
+                "On: the lobby gets a SEE THE MAP button when the host shares theirs. Only for hosts you trust; it needs the host to have a join password, or a join code. The copy is never saved."));
         ITEMS.add(new Item(0, "friendRefit", "Friends can refit their ships", HOST, true, YES_NO,
                 "On: while you are docked at a market, friends get a Refit button for the ship they picked. You accept or deny each refit they send."));
         ITEMS.add(new Item(0, "linkedOfficerLevelCap", "Friends' officers learn every combat skill", HOST, true, YES_NO,

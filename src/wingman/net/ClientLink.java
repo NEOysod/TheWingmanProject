@@ -88,6 +88,12 @@ public final class ClientLink {
     public volatile String hostName = "Host";
     public Conn getConn() { return conn; }
 
+    /**
+     * True if the host proved it knows our password or join code, so it is the host we meant and nobody sits in
+     * between. False with neither: the traffic is encrypted, but whoever answered at that address is taken at its word.
+     */
+    public boolean verified() { Conn c = conn; return c != null && !c.isClosed() && c.verified(); }
+
     /** Connect in the background and say hello. Safe to call from the game thread. */
     public synchronized void connect(final String address, final int port, final String playerName,
             final ModList mods) {
@@ -100,6 +106,7 @@ public final class ClientLink {
         if (state == State.CONNECTING) return;
         Redact.alsoHide(address); // a host name typed in stays out of the log too
         disconnect();
+        final String typed = password == null ? "" : password.trim();
         steady = false;
         sentSets.clear();
         sentTimes.clear();
@@ -119,26 +126,33 @@ public final class ClientLink {
                     JoinCode code = JoinCode.decode(address);
                     if (JoinCode.looksLikeCode(address) && code == null) throw new IOException("that join code is mistyped or cut off: copy it again");
                     if (code != null && code.joiner) throw new IOException("that is a joiner's code: it goes into the host's lobby, under \"Let a friend in by code\"");
+                    if (code != null && code.secret == null) throw new IOException("that join code is from an older Wingman. The host needs this version too; then ask for a new code");
+                    final byte[] secret = code == null ? null : code.secret;
                     if (code != null) {
                         step("a host's code with " + (code.v6 != null ? "IPv6" : "no IPv6") + " and " + (code.v4 != null ? "IPv4" : "no IPv4")
                                 + (code.port != JoinCode.USUAL_PORT ? ", port " + code.port : "") + "; this PC " + (JoinCode.ownV6() != null ? "has" : "has no") + " IPv6 of its own" + (udpOnly ? "; UDP only is on" : ""));
                         // A router that lets in what it is sent (many do for IPv6): straight in, by TCP as ever.
                         if (code.v6 != null && !udpOnly && JoinCode.ownV6() != null) {
                             String v6 = java.net.InetAddress.getByAddress(code.v6).getHostAddress();
-                            try { opened = Conn.open(v6, code.port); target = v6; step("TCP to its IPv6: connected"); }
+                            try { opened = Conn.open(v6, code.port, typed, secret); target = v6; step("TCP to its IPv6: connected"); }
+                            catch (SecureIO.Refused e) { throw e; }
                             catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); step("TCP to its IPv6: " + Redact.scrub(tcpWhy) + " (its router or firewall turned it away, or the host isn't up)"); }
                         }
                         // Otherwise by UDP to every place in the code at once, showing our own code for the host
                         // to paste: once it does, both send to each other and the routers let both in.
                         if (opened == null) {
                             try {
-                                opened = new Conn(ReliableUdp.connect(code.places(), CODE_WAIT_MS, new ReliableUdp.Opening() {
+                                opened = Conn.secure(ReliableUdp.connect(code.places(), CODE_WAIT_MS, new ReliableUdp.Opening() {
                                     public void ownCode(JoinCode mine) {
                                         step(mine == null ? "no code of our own (no IPv6, no STUN answer)" : "showed our own code (" + (mine.v6 != null ? "IPv6" : "no IPv6") + ", " + (mine.v4 != null ? "IPv4" : "no IPv4") + ") for the host to paste");
                                         if (mine != null) ownCode = mine.encode();
                                         else ownCodeProblem = "this PC has no IPv6, and no STUN server answered, so it has no code of its own: the host's router must let it in by itself";
                                     }
-                                }));
+                                }), typed, secret);
+                            } catch (SecureIO.Refused e) {
+                                throw e;
+                            } catch (SecureIO.NoOpening e) {
+                                throw e;
                             } catch (IOException e) {
                                 step("UDP to its " + code.places().size() + " address(es): " + (Thread.currentThread().isInterrupted() ? "stopped" : Redact.scrub(String.valueOf(e.getMessage()))));
                                 throw new IOException(Thread.currentThread().isInterrupted() ? "stopped"
@@ -147,11 +161,14 @@ public final class ClientLink {
                         }
                         ownCode = null;
                     } else if (!udpOnly) {
-                        try { opened = Conn.open(address, port); }
+                        try { opened = Conn.open(address, port, typed, null); }
+                        catch (SecureIO.Refused e) { throw e; }
+                        catch (SecureIO.NoOpening e) { throw e; } // (reached it: by UDP it would say the same)
                         catch (IOException e) { tcpWhy = String.valueOf(e.getMessage()); }
                     }
                     if (opened == null && code == null) {
-                        try { opened = Conn.openUdp(address, port); }
+                        try { opened = Conn.openUdp(address, port, typed, null); }
+                        catch (SecureIO.Refused e) { throw e; }
                         catch (IOException e) {
                             throw new IOException((tcpWhy == null ? "" : "TCP: " + tcpWhy + "; ") + "UDP: " + e.getMessage());
                         }
@@ -161,6 +178,7 @@ public final class ClientLink {
                     final int fPort = code != null ? code.port : port;
                     how = (c.udpOnly() ? "UDP only" : "TCP") + (code != null ? ", by code" : "");
                     if (code != null && c.udpOnly()) step("UDP: connected");
+                    step("encrypted, " + (c.verified() ? "host verified by " + (code != null ? "code" : "password") : "host not verified (no password or code)"));
                     // The host may offer UDP for updates and controls; that is settled here, out of the game's sight.
                     c.tap(new Conn.Tap() {
                         public boolean take(byte type, byte[] data) {
@@ -201,13 +219,17 @@ public final class ClientLink {
                     w.out.writeUTF(playerName == null ? "" : playerName);
                     (mods == null ? new ModList() : mods).write(w.out);
                     w.out.writeUTF(gameVersion == null ? "" : gameVersion);
-                    w.out.writeUTF(password == null ? "" : password);
                     c.send(Msg.HELLO, w.done());
                     c.offerCompression();
                     c.measureLatency();
                     if (connecting != Thread.currentThread()) { c.close("stopped"); return; } // given up meanwhile
                     conn = c;
                     state = State.CONNECTED;
+                } catch (SecureIO.Refused e) {
+                    if (connecting != Thread.currentThread()) return;
+                    refused = e.getMessage();
+                    error = "The host refused the connection: " + refused;
+                    state = State.FAILED;
                 } catch (IOException e) {
                     if (connecting != Thread.currentThread()) return; // stopped by the player: already back to idle
                     error = "Could not reach the host (" + Redact.scrub(String.valueOf(e.getMessage())) + ")";

@@ -156,9 +156,9 @@ and keeping a ship for a player.
 
 ## Safety
 Playing with this mod carries similar risks to hosting a private Minecraft server: hosting opens a network
-port, the connection is not encrypted, players are not verified, and in a campaign battle ships flown by
-friends are lost for real if they die. **Only play with people you know and trust**, set a password, and
-prefer a private virtual LAN (Radmin VPN, Tailscale, ZeroTier) over forwarding a port. The mod is provided
+port, and in a campaign battle ships flown by friends are lost for real if they die. The connection is encrypted,
+but names are just text, and without a password (or a join code) nothing proves who is at the other end.
+**Only play with people you know and trust**, and set a password. The mod is provided
 as is, without warranty; the author is not responsible for any loss or mishap arising from its use. See
 `RELEASE_NOTES.md` for the full warning.
 

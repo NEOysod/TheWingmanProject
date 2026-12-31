@@ -33,12 +33,19 @@ public class AttackTest {
     }
     static byte[] hello(String name, String password) throws IOException {
         Msg.W w = new Msg.W(); w.out.writeInt(Msg.PROTOCOL_VERSION); w.out.writeUTF(name); MODS.write(w.out);
-        w.out.writeUTF(""); w.out.writeUTF(password);
+        w.out.writeUTF("");
         return w.done();
     }
     static Socket raw() throws IOException { Socket s = new Socket(); s.connect(new InetSocketAddress("127.0.0.1", PORT), 2000); s.setSoTimeout(3000); return s; }
+    /** Through the encrypted opening, then any bytes at all. (Tried again if the door is full.) */
+    static Socket secure() throws IOException {
+        for (int i = 0; ; i++) {
+            try { return new SecureSocket("127.0.0.1", PORT); }
+            catch (IOException e) { if (i > 200) throw e; host.pump(); try { Thread.sleep(20); } catch (InterruptedException x) { throw e; } }
+        }
+    }
     static Conn join(String name, String password) throws Exception {
-        Conn c = Conn.open("127.0.0.1", PORT);
+        Conn c = Conn.open("127.0.0.1", PORT, password, null);
         c.send(Msg.HELLO, hello(name, password));
         return c;
     }
@@ -139,7 +146,7 @@ public class AttackTest {
         int[] lens = {0, -1, Integer.MIN_VALUE, Integer.MAX_VALUE, 256 * 1024 + 2, 4 * 1024 * 1024 + 1};
         boolean all = true; long before = usedMb();
         for (int len : lens) {
-            Socket s = raw();
+            Socket s = secure();
             byte[] h = {(byte) (len >>> 24), (byte) (len >>> 16), (byte) (len >>> 8), (byte) len, Msg.HELLO};
             s.getOutputStream().write(h); s.getOutputStream().flush();
             boolean c = closedWithin(s, 3000);
@@ -148,7 +155,7 @@ public class AttackTest {
         }
         check("bad frame lengths (0, negative, 2 GB, just over the stranger limit) are refused at once", all);
         // A frame that announces 200 KB and then never sends it: must time out, not hold a slot for ever.
-        Socket s = raw();
+        Socket s = secure();
         byte[] h = frame(Msg.HELLO, new byte[200 * 1024]);
         s.getOutputStream().write(h, 0, 5 + 1000); s.getOutputStream().flush();
         boolean c = closedWithin(s, 9000);
@@ -159,7 +166,7 @@ public class AttackTest {
 
     // 3. Switch compression on, then send a stream that inflates to gigabytes.
     static void compressionBomb() throws Exception {
-        Socket s = raw();
+        Socket s = secure();
         OutputStream out = s.getOutputStream();
         out.write(frame(Msg.ZIP_ON, new byte[0]));
         java.util.zip.Deflater d = new java.util.zip.Deflater(9);
@@ -185,7 +192,7 @@ public class AttackTest {
 
     // 3b. Same bomb from a player who was let in properly (so compression is allowed).
     static void compressionBombAfterJoin() throws Exception {
-        Socket s = raw();
+        Socket s = secure();
         OutputStream out = s.getOutputStream(); DataInputStream in = new DataInputStream(s.getInputStream());
         out.write(frame(Msg.HELLO, hello("Bomber", ""))); out.flush();
         boolean invited = false;
@@ -233,7 +240,7 @@ public class AttackTest {
                 case 3: { Msg.W w = new Msg.W(); w.out.writeInt(Msg.PROTOCOL_VERSION); w.out.writeUTF("Mods"); w.out.writeShort(65535); p = w.done(); break; } // 65535 mods, none there
                 default: { Msg.W w = new Msg.W(); w.out.writeInt(Msg.PROTOCOL_VERSION); w.out.writeShort(65535); p = w.done(); break; } // name says 64K chars
             }
-            Socket s = raw(); s.getOutputStream().write(frame(Msg.HELLO, p)); s.getOutputStream().flush(); socks.add(s);
+            Socket s = secure(); s.getOutputStream().write(frame(Msg.HELLO, p)); s.getOutputStream().flush(); socks.add(s);
             if (i % 10 == 0) host.pump();
         }
         pumpFor(1500);
@@ -273,25 +280,26 @@ public class AttackTest {
     // 6. Guessing the password.
     static void passwordGuessing() throws Exception {
         host.setAccess("hunter2-real", null);
-        long t0 = System.currentTimeMillis(); int tries = 0, rejected = 0, lockedOut = 0;
+        long t0 = System.currentTimeMillis(); boolean gotInByGuess = false; int tries = 0, rejected = 0, lockedOut = 0;
         while (System.currentTimeMillis() - t0 < 3000) {
-            Conn c = join("Guesser", "guess" + tries);
+            String why = "";
+            try { join("Guesser", "guess" + tries).close("test"); gotInByGuess = true; } catch (IOException e) { why = e.getMessage(); }
             tries++;
-            Conn.Packet p = waitFor(c, Msg.REJECT, 1500);
-            String why = p == null ? "" : Msg.readUtf(p.data);
+            host.pump();
             if (why.startsWith("Wrong password")) rejected++;
             if (why.startsWith("Too many")) lockedOut++;
-            c.close("test");
         }
         double perSec = rejected / ((System.currentTimeMillis() - t0) / 1000.0);
         info(tries + " attempts in 3 s: " + rejected + " passwords actually checked, " + lockedOut + " turned away to wait (" + String.format("%.1f", perSec) + " guesses/second)");
-        Conn right = join("Guesser", "hunter2-real");
-        Conn.Packet rp = waitFor(right, Msg.WELCOME, 3000), rr = rp == null ? null : null;
+        Conn right = null;
+        try { right = join("Guesser", "hunter2-real"); } catch (IOException e) { info(e.getMessage()); }
+        Conn.Packet rp = right == null ? null : waitFor(right, Msg.WELCOME, 3000);
         boolean gotIn = rp != null;
         check("password guessing is slowed down (" + Math.round(perSec) + "/s; under 5/s from one PC passes)", perSec < 5);
         info("correct password after the guessing " + (gotIn ? "let in" : "not let in (locked out)"));
         if (gotIn) { right.send(Msg.BYE, Msg.EMPTY); pumpFor(200); }
-        right.close("test");
+        if (right != null) right.close("test");
+        check("...and none of the guesses got in", !gotInByGuess);
         host.setAccess("", null);
         pumpFor(300);
         check("...and the honest player is still served", goodStillServed());
