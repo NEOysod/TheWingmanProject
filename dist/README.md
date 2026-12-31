@@ -102,9 +102,9 @@ explanation on the settings page.
 
 ## Safety
 
-Like hosting a private Minecraft server: hosting opens a network port, and the connection isn't encrypted.
-**Only play with people you know and trust**, set a password, and prefer a private virtual LAN over port
-forwarding. Provided as is, without warranty; the author is not responsible for any loss or mishap. Full
+Like hosting a private Minecraft server: hosting opens a network port. The connection
+is encrypted, but without a password nothing proves who is at the other end.
+**Only play with people you know and trust**, and set a password. Provided as is, without warranty; the author is not responsible for any loss or mishap. Full
 warning in `RELEASE_NOTES.md`.
 
 ## Licence and source
