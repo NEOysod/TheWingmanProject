@@ -46,6 +46,7 @@ final class CampaignLobby implements EveryFrameScript {
         if (broken || Global.getCurrentState() != GameState.CAMPAIGN) return;
         AgentGate.stopOutOfBattle(); // a battle that ended without its own end (a crash in it) leaves no hooks behind
         try {
+            if (!Global.getSector().isPaused()) MapTell.seconds += amount;
             long now = System.currentTimeMillis();
             if (cfg == null || now - cfgAt > 5000) { cfg = WingmanConfig.load(); cfgAt = now; }
             HostSession s = HostSession.active();

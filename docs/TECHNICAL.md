@@ -47,7 +47,7 @@ Three constraints shape almost every detail:
 | Title screen and joining | `WingmanTitlePlugin`, `JoinForm`, `SavedJoin`, `JoinSetup`, `TitleLauncher`, `data/missions/wingman_join/MissionDefinition.java` |
 | Settings and output | `WingmanConfig`, `Settings`, `Panel`, `PlayerTags`, `Ui`, `Dbg`, `Prof`, `Mods` |
 | Campaign | `WingmanModPlugin`, `CampaignLobby` (the pre-battle lobby), `CampaignPlayerList` (the host's player list on the map, setting `playerList`), `Hosting` (opens the session with the saved settings, for a battle, the lobby or another mod) |
-| The host's map on a joiner's PC (9.1, test) | `MapHost` (packs and sends), `MapJoin` (asks, consents, opens), `MapCopy` (the reader, its strict list, save protection), `MapScreen` (runs in the copy), `MapState`; messages `net/MapShare` |
+| The host's map on a joiner's PC (9.1, test) | `MapHost` (packs and sends), `MapJoin` (asks, consents, opens), `MapCopy` (the reader, its strict list, save protection), `MapScreen` (runs in the copy), `MapFollow` and `MapTell` (what moves), `MapLobby`, `SaveWatch`, `MapState`; messages `net/MapShare`, `net/MapLive` |
 | For other mods | `wingman.api.WingmanAPI` (see `docs/MOD_API.md`), `PilotMarks` (who flies what, written on ships) |
 | Optional agent (`agent/src`, its own jar; 8.9) | `wingman.agent.Agent`, `Patcher`, `Hooks`, `Bridge`; in Wingman: `AgentGate`, `AgentLink` |
 | Network (`wingman.net`, no game classes) | `Roster` (pre-battle lobby), `Conn`, `RawIO`, `StreamIO`, `ChannelIO`, `Transport`, `Zip`, `Udp`, `HostSession`, `ClientLink`, `Msg`, `In`, `Out`, `NetStats`, `ModChannel` (other mods' messages), `InputBuffer` (steady controls), `Budget` (bandwidth limit), `Smoother` (smooth corrections, jitter buffer) |
@@ -278,7 +278,15 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
   packing's number, packed and full size. `MAP_PIECE` (94): the packing's number, piece number, up to 64 KB; at most
   four wait in the connection's queue so other messages aren't held up. `MAP_STATE` (95): the host's place, what they
   are doing, date, paused, position and facing. `Roster` ends with one more byte: the host shares the map. Older
-  builds read none of it. The joiner keeps nothing it didn't ask for.
+  builds read none of it. The joiner keeps nothing it didn't ask for. `COMING` ends with the host's map time at packing
+  (a double, seconds counted by `CampaignLobby.advance` while the map runs).
+- **What moves on it (`net/MapLive`; 9.1), host → joiner with the map open:** `MAP_FLEETS` (96, droppable, each frame
+  that something changed, else every 2 s): place, map time, the host fleet's sensor strength and modifiers, transponder,
+  then per fleet the host sees a number, position, facing and its two sensor faders (16 bytes). `MAP_FLEET` (97): what a
+  number is (id, name, faction, flags, sensor profile, ships); sent before its first position and when it changes; 0 is
+  the host's own. `MAP_THINGS` (98): everything else in the place but asteroids, with orbit angle or position, and
+  type/name/faction of custom entities the host sees; on arrival, on change (looked at once a second), every 30 map
+  seconds. All sent again on `OPENED`. Host-side `MapTell`, joiner-side `MapFollow`.
 - **Ramming wrecks (`net/Nudge`):** while our own ship is at a wreck and has knocked it, the joiner's own collision
   moves it, with a light pull to the host's place, until 0.3 s and a round trip after the last knock. A wreck the host
   doesn't have is given no collisions after 3 s (`passGhostWrecks`).
@@ -1662,11 +1670,22 @@ Needs the agent on the host.
   game's own Exit in a battle goes to the lobby). The countdown starts with `BATTLE_INFO`, not the roster (`MapBattle`).
   A place come to later gets its first moment (`MapCopy.wake`), or its planets aren't drawn. Esc twice leaves. No hosting, stand-in campaign or
   other Wingman campaign scripts run in a copy (`MapCopy.isCopy`).
+- **Following the host (`MapFollow`):** nothing of the copy runs. Orbits are moved on with the game's own
+  `getOrbit().advance` by the host's map seconds since the packing, kept per place, and corrected by `MAP_THINGS`;
+  planets then need `advance(0)` or their picture stays behind. The shown time eases to the told one and never goes
+  back. The date is set through the clock's calendar. Fleets are found by id or built from hull ids; one the host doesn't
+  see is hidden. A new custom entity is made only if its plugin is the game's own (`com.fs.`); others are marks, since a
+  mod's plugin may need data it was made with. An orbit or picture that throws is left alone from then on.
+- **Lobby over the map (`MapLobby`):** the title screen's `LobbyScreen` and `RefitScreen` with its own state. The
+  refit and pick rules repeat those in `WingmanTitlePlugin`: change both.
+- **Saves compared (`SaveWatch`):** the game's own list of saves and the launcher setting `continue`, noted before the
+  first copy opens (kept over REFRESH) and compared once it is dropped. `continue` is put back; saves are never touched
+  and no path is logged.
 - **Any failure** goes back to the title screen lobby, still connected.
 - **What it doesn't protect against:** code inside mods both players have can still be reached through data, data can
   hang the game, and the link isn't encrypted, so someone on the way could swap the campaign.
-- **Not there yet:** other fleets, planets and the date moving (REFRESH asks for a new copy), report, chat and ship
-  choice on the map, comparing the save list before and after.
+- **Not there yet:** markets, intel, and terrain changes (REFRESH asks for a new copy). Fleets built here have bare
+  hulls, no officers.
 
 ---
 

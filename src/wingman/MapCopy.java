@@ -78,6 +78,8 @@ final class MapCopy {
     static volatile boolean shown;
     /** The packing it came from (the host's number for it), "" none. */
     static volatile String id = "";
+    /** The host's map time it was packed at (see net/MapLive), -1 not known. */
+    static double seconds = -1;
 
     /** The campaign open right now is a copy of the host's: never saved, never hosted. */
     static boolean isCopy() {
@@ -410,7 +412,7 @@ final class MapCopy {
      * reading a save (without its Continue line), and gone to. Null if it is opening, else why not; the title screen
      * is then as it was.
      */
-    static String open(byte[] packed, long full, String packId) {
+    static String open(byte[] packed, long full, String packId, double at) {
         long t0 = System.nanoTime();
         CampaignEngine before = null;
         boolean started = false;
@@ -419,6 +421,7 @@ final class MapCopy {
             AppState title = AppDriver.getInstance().getCurrentState();
             if (!(title instanceof TitleScreenState)) return "the game is not on the title screen";
             if (isCopy()) drop();
+            SaveWatch.note();
             Class<?> loading = cls(LOADING), textures = cls(TEXTURES);
             strict = new Strict();
             XStream x = reader(strict);
@@ -444,6 +447,7 @@ final class MapCopy {
             copy = new WeakReference<Object>(e); // known as a copy before any mod hears of it
             shown = false;
             id = packId;
+            seconds = at;
             cs.setEngine(e);
             cs.clearMessages();
             cs.resetViewOffset();

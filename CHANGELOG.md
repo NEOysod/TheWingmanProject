@@ -9,10 +9,17 @@ Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't
   button: the friend's game gets a copy of the host's whole campaign, follows the host's fleet on it, goes into
   battles from the map and comes back to it. Every mod must match, utility mods too, and the host must be paused on
   the map while it is packed. The copy is never saved. Friends are asked once per host, because opening someone's
-  campaign means trusting them. Only the host's fleet moves for now: planets, other fleets and the date stay as they
-  were until REFRESH, and the report, chat and ship choice are still in the lobby on the title screen. Use it only on
-  your own network or over a VPN: Wingman's connection isn't encrypted yet. Tried with two games on
-  one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
+  campaign means trusting them. Use it only on your own network or over a VPN: Wingman's connection isn't encrypted
+  yet. Tried with two games on one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
+- **The host's map keeps moving (test, not yet tried in a real game).** Planets, the date and the fleets the host can
+  see now follow the host's game, whichever mod they come from. Something new that a friend's game can't make by
+  itself is shown as a mark with its name. Markets, missions, and terrain such as new debris still need REFRESH.
+- **The lobby on the host's map (test, not yet tried in a real game).** LOBBY (or L) opens it over the map: pick and
+  refit a ship, chat, level up your officer, read the last battle. After a battle the report opens by itself, so you
+  don't need the title screen between battles. The game's own refit screen still opens only from the title screen.
+- **Your saves are checked after the host's map (test).** Wingman notes your list of saves and where Continue points
+  before the map opens, and compares them once you have left. Continue is put back if it moved, and you are told the
+  name of any save that is new or changed. Wingman never changes or deletes a save.
 - **Station and multi-section ship parts match the host's** (AoTD's Star Citadel, any station, modular ships). When a
   section dies the game rolls dice for it to break off, and an armed one takes the armour plates touching it along.
   Every PC rolled its own, so sections were gone on one screen and in place on another. Now only the host rolls;

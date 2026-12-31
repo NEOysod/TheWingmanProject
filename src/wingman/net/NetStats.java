@@ -75,6 +75,13 @@ public final class NetStats {
             case Msg.SUBSYSTEM: return "extra abilities";
             case Msg.LANDING: return "landings";
             case Msg.MOD: return "other mods' messages";
+            case Msg.MAP_JOIN: return "map requests";
+            case Msg.MAP_OFFER: return "map answers";
+            case Msg.MAP_PIECE: return "map copy";
+            case Msg.MAP_STATE: return "map: host's fleet";
+            case Msg.MAP_FLEETS: return "map: fleets";
+            case Msg.MAP_FLEET: return "map: what fleets are";
+            case Msg.MAP_THINGS: return "map: planets and objects";
             case Msg.UDP_OFFER: return "UDP set-up";
             case Msg.UDP_READY: return "UDP set-up";
             case Msg.UDP_MODE: return "UDP set-up";

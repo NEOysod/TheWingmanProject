@@ -13,6 +13,7 @@ import com.thoughtworks.xstream.security.TypePermission;
 
 import wingman.net.ClientLink;
 import wingman.net.HostSession;
+import wingman.net.MapLive;
 import wingman.net.MapShare;
 import wingman.net.ModList;
 import wingman.net.Msg;
@@ -56,6 +57,72 @@ public class MapTest {
         for (long[] bad : new long[][] { { 0, 5 }, { -1, 5 }, { 5, 0 }, { Integer.MAX_VALUE, 5 }, { 5, Long.MAX_VALUE } }) {
             try { MapShare.Offer.decode(coming(1, (int) bad[0], bad[1]).encode()); check(false, "offer: impossible size " + bad[0] + "/" + bad[1]); } catch (java.io.IOException e) { /* refused */ }
         }
+
+        // ---- what moves on the map ----
+        MapShare.Offer timed = coming(7, 1000, 9000);
+        timed.seconds = 1234.5;
+        byte[] tb = timed.encode();
+        check(MapShare.Offer.decode(tb).seconds == 1234.5, "offer: the map time it was packed at");
+        check(MapShare.Offer.decode(Arrays.copyOf(tb, tb.length - 8)).seconds == -1, "offer: an older host's, with no time");
+        MapLive.Fleets fs = new MapLive.Fleets();
+        fs.location = "corvus"; fs.seconds = 1e7 + 0.25; fs.transponder = true;
+        fs.sensors.base = 300; fs.sensors.flat = 10; fs.sensors.percent = -20; fs.sensors.mult = 0.5f;
+        for (int i = 0; i < 300; i++) {
+            MapLive.Fleet f = new MapLive.Fleet();
+            f.num = i + 1; f.x = i * 10.5f; f.y = -i; f.facing = i == 0 ? -90f : i * 1.17f; f.shown = i % 2; f.contact = 0.5f;
+            fs.list.add(f);
+        }
+        MapLive.Fleets fd = MapLive.Fleets.decode(fs.encode());
+        check(fd.location.equals("corvus") && fd.seconds == fs.seconds && fd.transponder && fd.sensors.base == 300 && fd.sensors.flat == 10
+                && fd.sensors.percent == -20 && fd.sensors.mult == 0.5f && fd.list.size() == 300, "fleets: round trip");
+        check(Math.abs(fd.list.get(0).facing - 270f) < 0.01f && Math.abs(fd.list.get(299).facing - 299 * 1.17f % 360f) < 0.01f, "fleets: facing");
+        check(fd.list.get(7).num == 8 && fd.list.get(7).x == 73.5f && fd.list.get(7).shown == 1f && fd.list.get(6).shown == 0f && Math.abs(fd.list.get(7).contact - 0.5f) < 0.01f, "fleets: one of them");
+        check(fs.encode().length < 300 * 18 + 60, "fleets: 16 bytes a fleet");
+        MapLive.About ab = new MapLive.About();
+        ab.num = 4; ab.id = "fleet_1"; ab.name = "Patrol"; ab.faction = "hegemony"; ab.station = true; ab.profile.base = 90;
+        for (int i = 0; i < 3; i++) { MapLive.Ship sh = new MapLive.Ship(); sh.id = "m" + i; sh.hullId = "lasher"; sh.name = "HSS " + i; sh.flagship = i == 1; sh.mothballed = i == 2; ab.ships.add(sh); }
+        MapLive.About ad = MapLive.About.decode(ab.encode());
+        check(ad.num == 4 && ad.id.equals("fleet_1") && ad.faction.equals("hegemony") && ad.station && !ad.transponder && !ad.plainName && ad.profile.base == 90 && ad.ships.size() == 3
+                && ad.ships.get(1).flagship && ad.ships.get(2).mothballed && !ad.ships.get(2).flagship && ad.ships.get(2).name.equals("HSS 2"), "what a fleet is: round trip");
+        MapLive.Things ts = new MapLive.Things();
+        ts.location = "corvus"; ts.seconds = 5;
+        MapLive.Thing t1 = new MapLive.Thing(), t2 = new MapLive.Thing();
+        t1.id = "jangala"; t1.seen = true; t1.orbits = true; t1.angle = 123.5f; t1.x = 4;
+        t2.id = "relay"; t2.seen = true; t2.custom = true; t2.type = "comm_relay"; t2.name = "Relay"; t2.faction = "neutral"; t2.y = 9;
+        ts.list.add(t1); ts.list.add(t2);
+        MapLive.Things td = MapLive.Things.decode(ts.encode());
+        check(td.list.size() == 2 && td.list.get(0).angle == 123.5f && td.list.get(0).type.isEmpty() && td.list.get(1).type.equals("comm_relay") && td.list.get(1).y == 9 && !td.list.get(1).orbits, "things: round trip");
+        t2.seen = false;
+        check(MapLive.Things.decode(ts.encode()).list.get(1).type.isEmpty(), "things: what the host doesn't see isn't described");
+        t1.x = Float.NaN;
+        try { MapLive.Things.decode(ts.encode()); check(false, "things: no place at all is refused"); } catch (java.io.IOException e) { /* refused */ }
+        fs.sensors.base = Float.POSITIVE_INFINITY;
+        try { MapLive.Fleets.decode(fs.encode()); check(false, "fleets: endless sensors are refused"); } catch (java.io.IOException e) { /* refused */ }
+        fs.sensors.base = 1;
+        MapLive.Inbox box = new MapLive.Inbox();
+        box.take(Msg.MAP_FLEETS, fs.encode());
+        box.take(Msg.MAP_FLEETS, new byte[] { 1 });
+        check(box.takeFleets() != null && box.takeFleets() == null, "inbox: the newest that reads, once");
+        box.take(Msg.MAP_FLEET, ab.encode());
+        ab.name = "Renamed";
+        box.take(Msg.MAP_FLEET, ab.encode());
+        java.util.List<MapLive.About> heard = box.takeAbouts();
+        check(heard.size() == 1 && heard.get(0).name.equals("Renamed") && box.takeAbouts().isEmpty(), "inbox: the newest word on each fleet");
+
+        // ---- the time shown follows the time told: smooth, never back, at once when far behind ----
+        double shown = 100;
+        for (int i = 0; i < 60; i++) { double next = MapFollow.ease(shown, 100.5, 1 / 60f, false); check(next >= shown && next <= 100.5, "time: goes on"); shown = next; }
+        check(100.5 - shown < 0.001, "time: gets there within a second");
+        check(MapFollow.ease(100, 99, 0.1f, false) == 100, "time: never back");
+        check(MapFollow.ease(100, 200, 0.01f, false) == 200 && MapFollow.ease(100, 101, 0.01f, true) == 101, "time: at once when far behind or come from elsewhere");
+
+        // ---- the player's own saves, before and after ----
+        java.util.List<String> saves = Arrays.asList("Ann, level 3\t100/1", "Bob, level 9\t200/2");
+        check(SaveWatch.changed(saves, Arrays.asList(saves.get(1), saves.get(0))).isEmpty(), "saves: the same in another order");
+        String more = SaveWatch.changed(saves, Arrays.asList(saves.get(0), saves.get(1), "Cy, level 1\t300/3"));
+        check(more.contains("Cy, level 1") && !more.contains("Ann") && !more.contains("300") && !more.contains("No longer"), "saves: a new one is named: " + more);
+        check(SaveWatch.changed(saves, Arrays.asList(saves.get(0))).contains("No longer there as it was: Bob, level 9"), "saves: one gone is named");
+        check(SaveWatch.changed(saves, Arrays.asList(saves.get(0), "Bob, level 9\t250/2")).startsWith("New or changed"), "saves: one written over is named");
 
         // ---- receiving ----
         for (int size : new int[] { 1, MapShare.PIECE - 1, MapShare.PIECE, MapShare.PIECE + 1, 5 * MapShare.PIECE + 77 }) {

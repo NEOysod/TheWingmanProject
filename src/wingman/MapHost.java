@@ -1,5 +1,6 @@
 package wingman;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -32,16 +33,20 @@ final class MapHost {
         MapShare.Sending sending;
         String last = "";
         long lastAt;
+        /** What it has been told of what moves on the map. */
+        MapTell.Told knows = new MapTell.Told();
     }
 
     private static final Map<Integer, Guest> guests = new HashMap<Integer, Guest>();
     /** The packings made of the campaign that is open: a joiner with one of these has this campaign. */
     private static final Set<String> packs = new HashSet<String>();
     private static int packIn;
+    private static MapTell tell = new MapTell();
 
     /** This campaign is gone (another save, the title screen): whoever has or awaits its map is told. */
     static void over(String why) {
         packs.clear();
+        tell = new MapTell();
         if (guests.isEmpty()) return;
         HostSession s = HostSession.active();
         if (s != null) for (HostSession.Player p : s.getPlayers()) {
@@ -82,12 +87,21 @@ final class MapHost {
             CampaignLobby.say("Co-op: packing your map for a friend. The game stops for a moment.");
         } else if (--packIn == 1) { packIn = 0; pack(players); }
 
+        boolean again = Global.getSector().isFastForwardIteration(); // (sped up, the map takes many steps a frame: told at the first)
         for (HostSession.Player p : players) {
             Guest g = guests.get(p.id);
             if (g == null) continue;
             if (g.sending != null && g.sending.feed(p.conn)) g.sending = null;
-            if (g.open) where(p, g);
+            if (g.open && !again) where(p, g);
         }
+        if (again) return;
+        List<HostSession.Player> open = new ArrayList<HostSession.Player>();
+        List<MapTell.Told> knows = new ArrayList<MapTell.Told>();
+        for (HostSession.Player p : players) {
+            Guest g = guests.get(p.id);
+            if (g != null && g.open) { open.add(p); knows.add(g.knows); }
+        }
+        tell.frame(open, knows);
     }
 
     private static void hear(HostSession.Player p, int word, String why, WingmanConfig cfg) {
@@ -108,6 +122,7 @@ final class MapHost {
             if (!g.open) CampaignLobby.say("Co-op: " + p.name + " is on your map.");
             g.open = true;
             g.last = "";
+            g.knows = new MapTell.Told();
         } else if (word == MapShare.NEVERMIND) {
             if (g != null) { g.waiting = false; g.sending = null; }
         } else if (word == MapShare.STOP || word == MapShare.FAILED) {
@@ -157,6 +172,7 @@ final class MapHost {
             o.id = made.id;
             o.packed = made.data.length;
             o.full = made.full;
+            o.seconds = MapTell.seconds;
             packs.add(String.valueOf(made.id));
         }
         for (HostSession.Player p : players) {

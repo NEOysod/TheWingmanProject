@@ -73,6 +73,8 @@ final class LobbyScreen {
         boolean hostInBattle;
         /** What the button for the host's campaign map says ("" no button). */
         String map = "";
+        /** Shown over that map: M and Esc go back to it, and there are no how-to pages. */
+        boolean onMap;
     }
 
     LabelAPI label(String text, String font, Color color, float width) {
@@ -172,8 +174,8 @@ final class LobbyScreen {
                 hits.add(new float[] { bx, by, bw, bh, KEY, 28, 0 });
                 y = Math.min(y, by - 4f);
             }
-            else if (!v.map.isEmpty() && page != REFIT) { // the host's campaign map (M)
-                float bw = 220f, bh = 34f, bx = sw - m - bw, by = top - Style.TAB_H - 14f - bh;
+            if (!v.map.isEmpty() && page != REFIT && (v.onMap || !v.hostInBattle)) { // the host's campaign map (M)
+                float bw = 220f, bh = 34f, bx = sw - m - bw - (v.hostInBattle ? bw + 10f : 0f), by = top - Style.TAB_H - 14f - bh;
                 Style.button(bx, by, bw, bh, v.map, TITLE, true, inside(bx, by, bw, bh));
                 hits.add(new float[] { bx, by, bw, bh, KEY, 50, 0 });
                 y = Math.min(y, by - 4f);
@@ -187,7 +189,7 @@ final class LobbyScreen {
             String keys = page == REFIT ? "Click: choose     Mouse wheel: scroll the lists     Esc: back"
                     : page == FLEET
                     ? "Up/Down: choose     PgUp/PgDn: page     F: pick this ship     Delete: no pick     " + (v.hostInBattle ? "Enter: join the battle" : "Enter: pick")
-                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + (v.map.isEmpty() || v.hostInBattle ? "" : "M: the host's map     ") + Keys.name("chat") + ": chat     Tab: last battle     F1: how to     Esc: back"
+                            + (v.roster != null && v.roster.pickOf(v.me) != null && !v.hostInBattle ? "     R: refit" : "") + "     " + (v.map.isEmpty() || v.hostInBattle ? "" : v.onMap ? "M: back to the map     " : "M: the host's map     ") + Keys.name("chat") + ": chat     Tab: last battle     " + (v.onMap ? "" : "F1: how to     ") + "Esc: back"
                     : "Tab: the fleet     " + (v.hostInBattle ? "Enter: join the battle     " : "") + "Esc: back";
             List<String[]> k = Style.keys(keys);
             float keysH = Style.keysHeight(k, sw - 2 * m);

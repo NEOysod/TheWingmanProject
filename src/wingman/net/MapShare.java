@@ -39,6 +39,8 @@ public final class MapShare {
         public int status, id, packed;
         public long full;
         public String text = "";
+        /** The host's map time when it was packed (see MapLive), -1 from an older host. */
+        public double seconds = -1;
 
         public Offer() {}
         public Offer(int status, String text) { this.status = status; this.text = text; }
@@ -51,6 +53,7 @@ public final class MapShare {
                 w.out.writeInt(id);
                 w.out.writeInt(packed);
                 w.out.writeLong(full);
+                w.out.writeDouble(seconds);
             } catch (IOException e) { throw new IllegalStateException(e); }
             return w.done();
         }
@@ -63,6 +66,8 @@ public final class MapShare {
             o.id = in.readInt();
             o.packed = in.readInt();
             o.full = in.readLong();
+            if (in.remaining() > 0) o.seconds = in.readDouble();
+            if (!(o.seconds >= 0 && o.seconds < 1e12)) o.seconds = -1;
             if (o.status == COMING && (o.packed <= 0 || o.packed > MAX_PACKED || o.full <= 0 || o.full > MAX_FULL)) throw new IOException("a campaign of an impossible size");
             return o;
         }
