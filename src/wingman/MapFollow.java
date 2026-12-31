@@ -18,12 +18,14 @@ import com.fs.starfarer.api.campaign.LocationAPI;
 import com.fs.starfarer.api.campaign.PlanetAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
 import com.fs.starfarer.api.campaign.SectorEntityToken;
+import com.fs.starfarer.api.campaign.StarSystemAPI;
 import com.fs.starfarer.api.combat.ShipVariantAPI;
 import com.fs.starfarer.api.combat.StatBonus;
 import com.fs.starfarer.api.fleet.FleetMemberAPI;
 import com.fs.starfarer.api.fleet.FleetMemberType;
-import com.fs.starfarer.api.fleet.FleetMemberViewAPI;
-import com.fs.starfarer.campaign.fleet.CampaignFleetMemberView;
+import com.fs.starfarer.api.loading.VariantSource;
+import com.fs.starfarer.campaign.StarSystem;
+import com.fs.starfarer.campaign.fleet.CampaignFleet;
 
 import wingman.net.MapLive;
 
@@ -90,6 +92,7 @@ final class MapFollow {
         if (jumped) { fleetMarks.clear(); thingMarks.clear(); }
         if (packed >= 0) {
             shown = ease(shown, told, dt, jumped);
+            if (here.isHyperspace()) systems(s, here);
             orbits(here, jumped);
         }
         for (MapLive.About a : MapLive.inbox.takeAbouts()) about(s, me, here, a);
@@ -105,18 +108,21 @@ final class MapFollow {
         if (failures++ < 5) Global.getLogger(MapFollow.class).warn("Wingman map: " + what + " could not follow the host's", t);
     }
 
-    private long dated;
+    private long dated = Long.MIN_VALUE;
 
     private void clock(SectorAPI s, long date) {
-        if (date <= 0 || date == dated) return;
+        if (date == dated) return;
         dated = date;
-        try {
-            CampaignClockAPI c = s.getClock();
-            if (c.getTimestamp() == date) return;
-            GregorianCalendar cal = c.getCal();
-            cal.setTimeInMillis(date);
-            c.set(cal.get(1), cal.get(2), cal.get(5)); // (year, month from 0, day: the hour stays, and the clock takes it all over)
-        } catch (Throwable t) { complain("the date", t); }
+        try { date(s.getClock(), date); }
+        catch (Throwable t) { complain("the date", t); }
+    }
+
+    /** Puts a clock at a time (below 0: the game's cycles are years long before 1970). */
+    static void date(CampaignClockAPI c, long date) {
+        if (c.getTimestamp() == date) return;
+        GregorianCalendar cal = c.getCal();
+        cal.setTimeInMillis(date);
+        c.set(cal.get(1), cal.get(2), cal.get(5)); // (year, month from 0, day: the hour stays, and the clock takes it all over)
     }
 
     private void orbits(LocationAPI here, boolean jumped) {
@@ -124,14 +130,48 @@ final class MapFollow {
         double from = at == null ? packed : at;
         float by = (float) (shown - from);
         if (by <= 0f) return;
-        moved.put(here.getId(), shown);
-        for (SectorEntityToken e : new ArrayList<SectorEntityToken>(here.getAllEntities())) {
+        advance(here, by);
+        if (jumped || by > 1f) try { here.updateAllOrbits(); } catch (Throwable t) { complain("orbits", t); } // (a moon was moved before its planet)
+        planets(here);
+    }
+
+    private int nextSystem;
+    /** On the first frame in hyperspace every system is brought up to now; then each about once a second. */
+    private static final double SYSTEM_EVERY = 1;
+
+    /** Jump points and gravity wells in hyperspace go by where their planets are inside every system, so those are moved on too. */
+    private void systems(SectorAPI s, LocationAPI here) {
+        List<StarSystemAPI> all = s.getStarSystems();
+        if (all.isEmpty()) return;
+        Double at = moved.get(here.getId());
+        boolean every = shown - (at == null ? packed : at) > SYSTEM_EVERY;
+        int n = every ? all.size() : 1 + all.size() / 60;
+        for (int i = 0; i < n; i++) {
+            StarSystemAPI y = all.get(nextSystem++ % all.size());
+            Double had = moved.get(y.getId());
+            float by = (float) (shown - (had == null ? packed : had));
+            if (by <= 0f || !every && by < SYSTEM_EVERY) continue;
+            advance(y, by);
+            if (by > 10f) try { y.updateAllOrbits(); } catch (Throwable t) { complain("orbits", t); }
+        }
+        if (nextSystem >= all.size()) nextSystem %= all.size();
+        if (every) try { // those points glide from the old place to the new one, over the time since they last heard: over at once
+            float by = (float) (shown - (at == null ? packed : at));
+            advance(here, by);
+            for (SectorEntityToken e : new ArrayList<SectorEntityToken>(here.getAllEntities())) {
+                if (e.getOrbit() instanceof StarSystem.UpdateFromSystemLocationOrbit && !bad.contains(e)) e.getOrbit().advance(by);
+            }
+        } catch (Throwable t) { complain("hyperspace", t); }
+    }
+
+    /** What goes round something in this place, moved on by so many seconds. */
+    private void advance(LocationAPI place, float by) {
+        moved.put(place.getId(), shown);
+        for (SectorEntityToken e : new ArrayList<SectorEntityToken>(place.getAllEntities())) {
             if (e instanceof CampaignFleetAPI || e.getOrbit() == null || bad.contains(e)) continue;
             try { e.getOrbit().advance(by); }
             catch (Throwable t) { bad.add(e); complain(String.valueOf(e.getId()), t); }
         }
-        if (jumped || by > 1f) try { here.updateAllOrbits(); } catch (Throwable t) { complain("orbits", t); } // (a moon was moved before its planet)
-        planets(here);
     }
 
     /** A planet's picture is put where the planet is only when the planet is run. */
@@ -265,6 +305,15 @@ final class MapFollow {
                     m.setShipName(w.name);
                     f.getFleetData().addFleetMember(m);
                 } catch (Throwable t) { complain("a " + w.hullId, t); continue; }
+            } else if (m.getVariant() != null && !w.hullId.equals(m.getVariant().getHullSpec().getHullId())) { // it was damaged or repaired since
+                try {
+                    if (Global.getSettings().getHullSpec(w.hullId) != null) {
+                        ShipVariantAPI v = m.getVariant().clone();
+                        v.setSource(VariantSource.REFIT);
+                        v.setHullSpecAPI(Global.getSettings().getHullSpec(w.hullId));
+                        m.setVariant(v, false, false);
+                    }
+                } catch (Throwable t) { complain("a " + w.hullId, t); }
             }
             if (w.flagship && !m.isFlagship()) f.getFleetData().setFlagship(m);
         }
@@ -302,10 +351,11 @@ final class MapFollow {
                 }
                 if (f.getOrbit() != null) f.setOrbit(null);
                 float dx = w.x - f.getLocation().x, dy = w.y - f.getLocation().y;
-                float part = came || jumped || f.isHidden() || dx * dx + dy * dy > 1500f * 1500f ? 1f : part(dt);
+                boolean put = came || jumped || f.isHidden() || dx * dx + dy * dy > 1500f * 1500f;
+                float part = put ? 1f : part(dt);
                 f.setLocation(f.getLocation().x + dx * part, f.getLocation().y + dy * part);
                 f.setFacing(w.facing);
-                f.setVelocity(0f, 0f);
+                moving(f, dx * part, dy * part, dt, put);
                 f.forceSensorFaderBrightness(w.shown);
                 f.forceSensorContactFaderBrightness(w.contact);
                 f.setHidden(null);
@@ -319,14 +369,19 @@ final class MapFollow {
         }
     }
 
-    /** The ships of the fleets in sight keep to their places in the formation, as on a running map. */
+    /** How fast a fleet goes, for its engines and their trails: the copy stands still, so nothing else follows from it. */
+    static void moving(CampaignFleetAPI f, float dx, float dy, float dt, boolean put) {
+        if (put || dt < 0.001f) f.setVelocity(0f, 0f); else f.setVelocity(dx / dt, dy / dt);
+        if (put && f instanceof CampaignFleet && ((CampaignFleet) f).getFleetView() != null) ((CampaignFleet) f).getFleetView().clear(); // (no trail across the map)
+    }
+
+    /** The ships of the fleets in sight keep to their places in the formation and leave trails, as on a running map. */
     private void views(LocationAPI here, float dt) {
         if (dt <= 0f) return;
         for (CampaignFleetAPI f : here.getFleets()) {
-            if (f.isHidden() || bad.contains(f)) continue;
-            try {
-                for (FleetMemberViewAPI v : f.getViews()) if (v instanceof CampaignFleetMemberView) ((CampaignFleetMemberView) v).advance(dt, null);
-            } catch (Throwable t) { bad.add(f); complain("a fleet's ships", t); }
+            if (f.isHidden() || bad.contains(f) || !(f instanceof CampaignFleet)) continue;
+            try { if (((CampaignFleet) f).getFleetView() != null) ((CampaignFleet) f).getFleetView().advance(dt); }
+            catch (Throwable t) { bad.add(f); complain("a fleet's ships", t); }
         }
     }
 }

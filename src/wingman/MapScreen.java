@@ -3,6 +3,8 @@ package wingman;
 import java.awt.Color;
 import java.util.List;
 
+import org.lwjgl.opengl.GL11;
+
 import com.fs.starfarer.api.EveryFrameScript;
 import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
@@ -238,9 +240,10 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         }
         missing = "";
         float dx = where.x - f.getLocation().x, dy = where.y - f.getLocation().y;
-        float part = jumped || dx * dx + dy * dy > 1500f * 1500f ? 1f : Math.min(1f, dt * 12f);
+        boolean put = jumped || dx * dx + dy * dy > 1500f * 1500f;
+        float part = put ? 1f : MapFollow.part(dt);
         f.setLocation(f.getLocation().x + dx * part, f.getLocation().y + dy * part);
-        f.setVelocity(0f, 0f);
+        MapFollow.moving(f, dx * part, dy * part, dt, put);
         f.setMoveDestination(f.getLocation().x, f.getLocation().y);
         f.setFacing(where.facing);
         follow.frame(s, f, f.getContainingLocation(), where.date, dt, jumped, !where.paused);
@@ -340,12 +343,36 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
     /** What the host sees that could not be made here: a mark and its name where it is. */
     private void marks(ViewportAPI view) {
         float u = Style.u(), h = Style.lineHeight(Style.SMALL_FONT);
+        for (CampaignFleetAPI f : Global.getSector().getCurrentLocation().getFleets()) { // the rings round fleets are part of the hidden interface
+            if (f.isHidden()) continue;
+            float lit = f.getSensorFaderBrightness() * f.getSensorContactFaderBrightness();
+            if (f.isPlayerFleet()) lit = 1f;
+            if (lit < 0.05f) continue;
+            float x = view.convertWorldXtoScreenX(f.getLocation().x) / u, y = view.convertWorldYtoScreenY(f.getLocation().y) / u;
+            float r = view.convertWorldXtoScreenX(f.getLocation().x + f.getRadius() + 5f) / u - x;
+            if (x < -r || y < -r || x > Style.sw() + r || y > Style.sh() + r) continue;
+            ring(x, y, r, Style.alpha(f.getIndicatorColor(), Math.round(150 * lit)));
+        }
         for (MapFollow.Mark m : follow.marks()) {
             float x = view.convertWorldXtoScreenX(m.x) / u, y = view.convertWorldYtoScreenY(m.y) / u;
             if (x < -50f || y < -50f || x > Style.sw() + 50f || y > Style.sh() + 50f) continue;
             Style.outline(x - 6f, y - 6f, 12f, 12f, Panel.WARN);
             Style.text(m.name.isEmpty() ? "Unknown" : m.name, Style.SMALL_FONT, Panel.WARN, x + 11f, y + h / 2f, 260f);
         }
+    }
+
+    private static void ring(float x, float y, float r, Color c) {
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_LINE_BIT);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glLineWidth(1.5f);
+        GL11.glColor4f(c.getRed() / 255f, c.getGreen() / 255f, c.getBlue() / 255f, c.getAlpha() / 255f);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
+        for (int i = 0; i < 40; i++) GL11.glVertex2f(x + r * (float) Math.cos(i * Math.PI / 20), y + r * (float) Math.sin(i * Math.PI / 20));
+        GL11.glEnd();
+        GL11.glPopAttrib();
     }
 
     /** What the host is doing, in a line, and its colour. */

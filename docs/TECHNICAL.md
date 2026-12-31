@@ -1701,7 +1701,9 @@ Needs the agent on the host.
 - **Following the host (`MapFollow`):** nothing of the copy runs. Orbits are moved on with the game's own
   `getOrbit().advance` by the host's map seconds since the packing, kept per place, and corrected by `MAP_THINGS`;
   planets then need `advance(0)` or their picture stays behind. The shown time eases to the told one and never goes
-  back. The date is set through the clock's calendar. Fleets are found by id or built from hull ids; one the host doesn't
+  back. In hyperspace every system is moved on too, since jump points and wells there follow their planets. The date
+  is set through the clock's calendar (its timestamps are below 0). Trails come from running the fleet's view with a
+  velocity worked out from its movement; the rings round fleets are drawn by `MapScreen`, as they go with the interface. Fleets are found by id or built from hull ids; one the host doesn't
   see is hidden. A new custom entity is made only if its plugin is the game's own (`com.fs.`); others are marks, since a
   mod's plugin may need data it was made with. An orbit or picture that throws is left alone from then on.
 - **Lobby over the map (`MapLobby`):** the title screen's `LobbyScreen` and `RefitScreen` with its own state. The

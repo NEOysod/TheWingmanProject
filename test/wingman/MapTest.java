@@ -116,6 +116,13 @@ public class MapTest {
         check(MapFollow.ease(100, 99, 0.1f, false) == 100, "time: never back");
         check(MapFollow.ease(100, 200, 0.01f, false) == 200 && MapFollow.ease(100, 101, 0.01f, true) == 101, "time: at once when far behind or come from elsewhere");
 
+        // ---- the date: a real clock of the game, whose cycles (year 206) are long before 1970 ----
+        com.fs.starfarer.campaign.CampaignClock hosts = new com.fs.starfarer.campaign.CampaignClock(), ours = new com.fs.starfarer.campaign.CampaignClock();
+        hosts.advance(4567.8f);
+        check(hosts.getTimestamp() < 0, "date: below 0");
+        MapFollow.date(ours, hosts.getTimestamp());
+        check(ours.getTimestamp() == hosts.getTimestamp() && ours.getDateString().equals(hosts.getDateString()) && ours.getHour() == hosts.getHour(), "date: ours follows: " + ours.getDateString() + " / " + hosts.getDateString());
+
         // ---- the player's own saves, before and after ----
         java.util.List<String> saves = Arrays.asList("Ann, level 3\t100/1", "Bob, level 9\t200/2");
         check(SaveWatch.changed(saves, Arrays.asList(saves.get(1), saves.get(0))).isEmpty(), "saves: the same in another order");

@@ -187,7 +187,9 @@ public class InternalsCheck {
         hasMethod("SaveWatch settings", "com.fs.starfarer.launcher.C", "\u00d300000", "com.fs.starfarer.launcher.C");
         hasMethod("SaveWatch Continue", "com.fs.starfarer.launcher.C", "new", "java.lang.String", "java.lang.String");
         hasMethod("SaveWatch Continue put back", "com.fs.starfarer.launcher.C", "o00000", "void", "java.lang.String", "java.lang.String");
-        hasMethod("MapFollow fleets' ships", "com.fs.starfarer.campaign.fleet.CampaignFleetMemberView", "advance", "void", "float", "com.fs.starfarer.campaign.fleet.CampaignFleetView");
+        hasMethod("MapFollow fleets' ships", "com.fs.starfarer.campaign.fleet.CampaignFleet", "getFleetView", "com.fs.starfarer.campaign.fleet.CampaignFleetView");
+        hasMethod("MapFollow fleets' ships", "com.fs.starfarer.campaign.fleet.CampaignFleetView", "advance", "void", "float");
+        hasMethod("MapFollow fleets' ships", "com.fs.starfarer.campaign.fleet.CampaignFleetView", "clear", "void");
         hasMethod("MapCopy engine", engine, "setInstance", "void", engine);
         hasMethod("MapCopy save folder", engine, "setSaveDirName", "void", "java.lang.String");
         hasMethod("MapCopy map", map, "setEngine", "void", engine);
