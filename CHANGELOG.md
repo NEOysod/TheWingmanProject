@@ -2,16 +2,36 @@
 
 ## Next (on the test branch)
 
-Protocol 69: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
+Protocol 70: everyone needs this build (0.9.4-beta and earlier test builds can't play with it).
 
+- **The connection is encrypted.** Everything between host and joiners, TCP and UDP, always, with nothing to set up.
+  Nobody on the way can read it, change it or send a copy of it again. The join password is no longer sent: both
+  games prove to each other that they know it, so a fake host learns nothing from you, and nobody can sit in between.
+  With no password it is still encrypted, but then nothing proves that who answers is really your friend: set a
+  password, or use a join code. **Join codes changed:** a host's code now carries a small secret that does the same
+  job as a password for checking who is there. Codes from older builds don't work any more, copy a new one; it stays
+  good after you restart the game. Typing a password for a game that has none is now refused, not ignored. Connecting
+  takes two more round trips; playing is as quick as before (a few microseconds a packet, 24 bytes more each).
+  It uses Java's own encryption, no added libraries.
+- **NEW CODE: turn off a join code that got into the wrong hands.** In the CO-OP panel on the map, next to COPY JOIN
+  CODE. It asks once more, then makes a new code, copies it, and the old one stops working. Whoever is already playing
+  stays, but needs the new code if they drop out and come back.
+- **Join codes are not shown on screen any more.** A code works like a password, so the joiner's address box says
+  "(join code, 42 characters)" instead of the code itself, and "not right yet" while it is mistyped or cut off. Safe
+  to stream. Addresses are shown as before.
+- **Wrong passwords: changing address no longer gives more tries.** Three wrong ones, then 30 seconds between tries,
+  was counted per address, and one home has a huge number of IPv6 addresses. A home's now count as one. Two friends
+  in one home share the count, as they already did over IPv4. Someone with many IPv4 addresses still gets more tries:
+  use a password that can't be guessed.
+- **If the encryption can't start, the host is told on the campaign map.** It used to say friends could connect and
+  nobody could. Joiners are now turned away at once instead of waiting.
 - **Test, off by default: ride along on the host's campaign map.** The host turns on "Test: friends can see my
   campaign map", the friend turns on "Test: offer me the host's campaign map". The lobby then has a SEE THE MAP
   button: the friend's game gets a copy of the host's whole campaign, follows the host's fleet on it, goes into
   battles from the map and comes back to it. Every mod must match, utility mods too, and the host must be paused on
   the map while it is packed. The copy is never saved. Friends are asked once per host, because opening someone's
   campaign means trusting them. Only the host's fleet moves for now: planets, other fleets and the date stay as they
-  were until REFRESH, and the report, chat and ship choice are still in the lobby on the title screen. Use it only on
-  your own network or over a VPN: Wingman's connection isn't encrypted yet. Tried with two games on
+  were until REFRESH, and the report, chat and ship choice are still in the lobby on the title screen. Tried with two games on
   one PC, alone and with 9 other mods; not yet between two PCs or with a late campaign.
 - **Station and multi-section ship parts match the host's** (AoTD's Star Citadel, any station, modular ships). When a
   section dies the game rolls dice for it to break off, and an armed one takes the armour plates touching it along.

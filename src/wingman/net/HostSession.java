@@ -91,7 +91,9 @@ public final class HostSession {
         /** The newest update this player has said (by UDP) that it has read. */
         volatile int ackTick = -1;
         /** A number only this player was told, which marks its UDP datagrams as its own. */
-        final long token = Double.doubleToLongBits(Math.random()) ^ (System.nanoTime() * 0x9E3779B97F4A7C15L) ^ ((long) System.identityHashCode(this) << 32);
+        final long token;
+        /** The player proved they know the join password or a code of this host's: nobody sits in between. */
+        public boolean verified() { return conn.verified(); }
         /** Where this player's UDP datagrams come from (a java.net.SocketAddress), once one has arrived. */
         volatile Object udpAddress;
         volatile long udpHeardAt, ackAt;
@@ -141,7 +143,7 @@ public final class HostSession {
             ackAt = System.currentTimeMillis();
         }
 
-        Player(int id, Conn conn) { this.id = id; this.conn = conn; }
+        Player(int id, Conn conn) { this.id = id; this.conn = conn; this.token = conn.datagramToken(); }
     }
 
     private static HostSession active;
@@ -228,7 +230,7 @@ public final class HostSession {
      * another build are refused (null skips the check).
      */
     public void setAccess(String password, String gameVersion) {
-        this.password = password == null ? "" : password;
+        this.password = password == null ? "" : password.trim();
         this.gameVersion = gameVersion;
     }
 
@@ -298,17 +300,18 @@ public final class HostSession {
     private void acceptFrom(final RawIO.Listener server, String name) {
         Thread t = new Thread(new Runnable() {
             public void run() {
+                try { Crypt.check(); } catch (IOException e) { cannotAccept(server, e.getMessage()); return; } // (never without encryption)
                 while (!server.isClosed()) {
                     try {
                         RawIO io = server.accept();
                         if (!admit(io)) { io.close(); continue; } // turned away at the door: no threads, no memory
-                        Conn c = new Conn(io, STRANGER_MAX_FRAME, STRANGER_MAX_RATE);
+                        Conn c = new Conn(SecureIO.host(io, gate), STRANGER_MAX_FRAME, STRANGER_MAX_RATE);
                         synchronized (strangers) { strangers.add(c); }
                         accepted.add(c);
                     } catch (IOException e) {
                         if (server.isClosed()) return;
                     } catch (RuntimeException e) {
-                        acceptError = String.valueOf(e); // e.g. the game's sandbox refusing a class
+                        cannotAccept(server, String.valueOf(e)); // e.g. the game's sandbox refusing a class
                         return;
                     }
                 }
@@ -317,6 +320,22 @@ public final class HostSession {
         t.setDaemon(true);
         t.start();
     }
+
+    /**
+     * Nobody can be let in (the game refuses the encryption, say): the listener closes, so joiners hear so at once
+     * instead of waiting for an answer, and the host is told, on the campaign map too (pump), where nothing else
+     * looks at acceptError.
+     */
+    void cannotAccept(RawIO.Listener server, String why) {
+        acceptError = why;
+        server.close();
+        synchronized (doorEvents) {
+            if (doorShut) return; // (TCP and UDP each have a listener: said once)
+            doorShut = true;
+        }
+        doorEvents.add("Friends can't connect to you: " + why + ".");
+    }
+    private boolean doorShut;
 
     // ---- Guard rails at the door ----
     // Connections that haven't been let in yet are capped, in all and per PC, and checked when the next one
@@ -357,10 +376,76 @@ public final class HostSession {
         return i > 0 ? r.substring(0, i) : r;
     }
 
+    /**
+     * Whom a wrong password counts against. An IPv4 address, or for IPv6 the first 56 bits: a home gets at least that
+     * many addresses to itself and a PC can take a new one for every try, so counting each apart would be no limit.
+     * Virtual LANs (IPv4, or fd...) give each PC one address of its own, and Teredo's (2001:0:) first
+     * bits are a server's that strangers share: those count whole.
+     */
+    static String guesser(String remote) {
+        String h = hostPart(remote);
+        h = h.substring(h.lastIndexOf('/') + 1).replace("[", "").replace("]", "");
+        String[] g = h.split(":", -1); // (Java writes all eight groups out)
+        if (g.length != 8) return h;
+        try {
+            int first = Integer.parseInt(g[0], 16), second = Integer.parseInt(g[1], 16);
+            if ((first & 0xE000) != 0x2000 || (first == 0x2001 && second == 0)) return h;
+            return g[0] + ":" + g[1] + ":" + g[2] + ":" + Integer.toHexString(Integer.parseInt(g[3], 16) >>> 8);
+        } catch (NumberFormatException e) {
+            return h;
+        }
+    }
+
     /** Wrong passwords per PC: after a few, that PC must wait before trying again. */
     static final int PASSWORD_TRIES = 3;
     static final long PASSWORD_WAIT_MS = 30000;
-    private final Map<String, long[]> wrongPasswords = new HashMap<String, long[]>(); // address -> {count, last}
+    private final Map<String, long[]> wrongPasswords = new HashMap<String, long[]>(); // address -> {count, last}, under 'gate'
+    /** Who was turned away at the door since the last pump(), for the host to see. */
+    private final ConcurrentLinkedQueue<String> doorEvents = new ConcurrentLinkedQueue<String>();
+    /** The secret in this host's join codes (see JoinCode): a new one, unless setCodeSecret gives the one saved. */
+    private volatile byte[] codeSecret = Crypt.random(JoinCode.SECRET);
+
+    /** A new secret for join codes, for the caller to keep. */
+    public static byte[] newCodeSecret() { return Crypt.random(JoinCode.SECRET); }
+
+    /** Use this secret in join codes, so codes given out before still work after the game was restarted. */
+    public void setCodeSecret(byte[] secret) { if (secret != null && secret.length == JoinCode.SECRET) codeSecret = secret.clone(); }
+
+    /** The door: every connection proves here that it knows the password (or a code) before it can say anything. */
+    private final SecureIO.Gate gate = new SecureIO.Gate() {
+        public String password() { return password; }
+        public byte[] codeSecret() { return codeSecret; }
+
+        public synchronized int mustWait(String remote) {
+            long[] w = wrongPasswords.get(guesser(remote));
+            if (w == null || w[0] < PASSWORD_TRIES) return 0;
+            long waited = System.currentTimeMillis() - w[1];
+            if (waited < PASSWORD_WAIT_MS) return (int) ((PASSWORD_WAIT_MS - waited) / 1000 + 1);
+            w[0] = PASSWORD_TRIES - 1; // one more try after the wait, then wait again
+            return 0;
+        }
+
+        public synchronized void wrong(String remote, boolean noneGiven) {
+            if (!noneGiven) { // (an empty box is a forgotten password, not a guess)
+                long[] w = wrongPasswords.get(guesser(remote));
+                if (w == null) { forgetOld(); w = new long[2]; wrongPasswords.put(guesser(remote), w); }
+                w[0]++;
+                w[1] = System.currentTimeMillis();
+            }
+            if (doorEvents.size() < 10) doorEvents.add("Someone trying to join was refused: " + (noneGiven ? "no password given." : "wrong password or join code."));
+        }
+
+        /** Tries from long ago are dropped, so that a flood of addresses can't pile up here. */
+        private void forgetOld() {
+            long now = System.currentTimeMillis();
+            if (wrongPasswords.size() < 200 || now - forgotAt < 10000) return;
+            forgotAt = now;
+            for (Iterator<long[]> it = wrongPasswords.values().iterator(); it.hasNext();) if (now - it.next()[1] > 2 * PASSWORD_WAIT_MS) it.remove();
+        }
+        private long forgotAt;
+
+        public synchronized void right(String remote) { wrongPasswords.remove(guesser(remote)); }
+    };
 
     /**
      * A name fit to show: no line breaks or control characters (so nobody can fake a "Host:" line), no
@@ -430,6 +515,7 @@ public final class HostSession {
         JoinCode c = new JoinCode();
         c.v6 = ownV6;
         c.port = port;
+        c.secret = codeSecret;
         byte[] m = u.streams.stun.mapped;
         if (m != null) { c.v4 = new byte[] { m[0], m[1], m[2], m[3] }; c.v4port = (m[4] & 0xFF) << 8 | (m[5] & 0xFF); }
         if (c.v6 == null && !u.streams.stun.done()) return null; // a moment: the IPv4 part is on its way
@@ -539,6 +625,7 @@ public final class HostSession {
     /** Handle handshakes, inputs and disconnects. Returns lines worth showing to the host. */
     public List<String> pump() {
         List<String> events = new ArrayList<String>();
+        for (String e; (e = doorEvents.poll()) != null; ) events.add(e);
         Conn c;
         while ((c = accepted.poll()) != null) handshaking.add(c); // limits were set when it arrived
 
@@ -558,35 +645,14 @@ public final class HostSession {
                 int version = in.readInt();
                 String name = cleanName(in.readUTF());
                 if (version != Msg.PROTOCOL_VERSION) {
-                    reject(h, "Version mismatch: host has protocol " + Msg.PROTOCOL_VERSION + ", you have " + version
-                            + ". Both players need the same mod version.");
+                    reject(h, SecureIO.versions(Msg.PROTOCOL_VERSION, version));
                     continue;
                 }
                 ModList theirMods = ModList.read(in);
-                String theirGame = in.readUTF(), theirPassword = in.readUTF();
+                String theirGame = in.readUTF();
                 if (gameVersion != null && !gameVersion.equals(theirGame)) {
                     reject(h, "Different game version: the host runs " + gameVersion + ", you run " + theirGame + ".");
                     events.add(name + " was refused: different game version (" + theirGame + ").");
-                    continue;
-                }
-                String fromPc = addressOf(h);
-                long[] wrong = wrongPasswords.get(fromPc);
-                if (!password.isEmpty() && wrong != null && wrong[0] >= PASSWORD_TRIES) {
-                    long waited = System.currentTimeMillis() - wrong[1];
-                    if (waited < PASSWORD_WAIT_MS) {
-                        reject(h, "Too many wrong passwords. Wait " + ((PASSWORD_WAIT_MS - waited) / 1000 + 1) + " seconds and try again.");
-                        continue;
-                    }
-                    wrong[0] = PASSWORD_TRIES - 1; // one more try after the wait, then wait again
-                }
-                if (!password.isEmpty() && !password.equals(theirPassword)) {
-                    if (!theirPassword.isEmpty()) { // an empty box is a forgotten password, not a guess
-                        if (wrong == null) { wrong = new long[2]; wrongPasswords.put(fromPc, wrong); }
-                        wrong[0]++; wrong[1] = System.currentTimeMillis();
-                    }
-                    reject(h, theirPassword.isEmpty() ? "This game needs a password. Type it into the password box and connect again."
-                            : "Wrong password.");
-                    events.add(name + " was refused: " + (theirPassword.isEmpty() ? "no password given." : "wrong password."));
                     continue;
                 }
                 if (banned.contains(name.trim().toLowerCase())) {
@@ -624,7 +690,6 @@ public final class HostSession {
                     events.add(name + " tried to join but the game is full.");
                     continue;
                 }
-                wrongPasswords.remove(fromPc);
                 Player pl = new Player(nextPlayerId++, h);
                 if (old != null) pl.slot = old.slot;
                 else { // the lowest number nobody has

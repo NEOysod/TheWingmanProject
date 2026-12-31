@@ -202,13 +202,19 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
         } else if (p[0].equals("perm") && pl != null && p.length > 2) {
             setPermission(pl, Integer.parseInt(p[2]));
         } else if (p[0].equals("copycode")) {
+            copyCode(false, true);
+        } else if (p[0].equals("newcode")) {
+            long since = System.currentTimeMillis() - newCodeAskedAt;
             HostSession s = HostSession.active();
-            String code = s == null ? null : s.joinCode();
-            Global.getLogger(CampaignPlayerList.class).info("Wingman: COPY JOIN CODE: " + (code == null ? "no code yet (no IPv6 here, no STUN answer yet)" : wingman.net.JoinCode.kinds(code)));
-            if (code == null) codeNote("No code yet: this PC has no IPv6 and no STUN server has answered (yet).", Panel.WARN);
-            else {
-                String where = Clip.copy(code);
-                codeNote(where == null ? "Copied. Friends paste it where the host address goes." : "Couldn't use the clipboard: written to " + where + ".", where == null ? Panel.GOOD : Panel.WARN);
+            if (s == null) codeNote("Not hosting.", Panel.WARN);
+            else if (since > NEW_CODE_ASK_MS) {
+                newCodeAskedAt = System.currentTimeMillis();
+                codeNote("Click again for a new code: the old one stops working.", Panel.WARN);
+            } else if (since > 400) { // (a double click is not a yes)
+                newCodeAskedAt = 0;
+                boolean saved = CodeSecret.renew();
+                s.setCodeSecret(CodeSecret.get());
+                copyCode(true, saved);
             }
         } else if (p[0].equals("letin")) {
             HostSession s = HostSession.active();
@@ -220,6 +226,24 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
         }
         builtAt = 0; // shown as it now is
     }
+
+    /** This host's code onto the clipboard. fresh: NEW CODE has just made it; saved: and it will outlive this game. */
+    private static void copyCode(boolean fresh, boolean saved) {
+        HostSession s = HostSession.active();
+        String code = s == null ? null : s.joinCode();
+        Global.getLogger(CampaignPlayerList.class).info("Wingman: " + (fresh ? "NEW CODE" : "COPY JOIN CODE") + ": " + (code == null ? "no code yet (no IPv6 here, no STUN answer yet)" : wingman.net.JoinCode.kinds(code)) + (saved ? "" : " (not saved)"));
+        String old = fresh ? "Old codes are off. " : "";
+        if (code == null) { codeNote(old + "No code yet: this PC has no IPv6 and no STUN server has answered (yet).", Panel.WARN); return; }
+        String where = Clip.copy(code);
+        if (where != null) codeNote(old + "Couldn't use the clipboard: written to " + where + ".", Panel.WARN);
+        else if (!fresh) codeNote("Copied. Friends paste it where the host address goes.", Panel.GOOD);
+        else if (saved) codeNote("New code copied, the old one is off. Players here stay.", Panel.GOOD);
+        else codeNote("New code copied, but not saved: only good until you quit.", Panel.WARN);
+    }
+
+    /** When NEW CODE was clicked the first time; a second click within this long does it. */
+    private static long newCodeAskedAt;
+    private static final long NEW_CODE_ASK_MS = 6000;
 
     private static void setListMin(boolean min) {
         listMin = min;
@@ -471,18 +495,24 @@ final class CampaignPlayerList implements CampaignUIRenderingListener, CampaignI
 
     /**
      * The join code buttons (see JoinCode): COPY JOIN CODE puts this host's code on the clipboard, for friends to
-     * paste where an address goes; LET IN BY CODE takes a friend's code from the clipboard (when this PC's router
+     * paste where an address goes; NEW CODE (two clicks) makes another and turns the old one off, for when it got into
+     * the wrong hands; LET IN BY CODE takes a friend's code from the clipboard (when this PC's router
      * didn't let them in by themselves) and sends to them until they are in. Returns the height used.
      */
     private float codeFoot(float x, float top) {
         HostSession s = HostSession.active();
         if (s == null) return 0f;
-        float half = (W - 24f - 8f) / 2f, y = top - 30f;
-        boolean letting = s.lettingIn();
-        Widgets.box(x + 12f, y, half, 30f, "COPY JOIN CODE", Style.ACCENT, false);
-        hits.add(x + 12f, y, half, 30f, "copycode");
-        Widgets.box(x + 12f + half + 8f, y, half, 30f, letting ? "LETTING IN..." : "LET IN BY CODE", letting ? Panel.GOOD : Style.ACCENT, letting && (System.currentTimeMillis() / 600) % 2 == 0);
-        hits.add(x + 12f + half + 8f, y, half, 30f, "letin");
+        float copyW = 146f, newW = 104f, letW = W - 24f - 16f - copyW - newW, y = top - 30f;
+        boolean letting = s.lettingIn(), sure = System.currentTimeMillis() - newCodeAskedAt < NEW_CODE_ASK_MS;
+        float bx = x + 12f;
+        Widgets.box(bx, y, copyW, 30f, "COPY JOIN CODE", Style.ACCENT, false);
+        hits.add(bx, y, copyW, 30f, "copycode");
+        bx += copyW + 8f;
+        Widgets.box(bx, y, newW, 30f, sure ? "SURE?" : "NEW CODE", sure ? Panel.WARN : Style.ACCENT, sure);
+        hits.add(bx, y, newW, 30f, "newcode");
+        bx += newW + 8f;
+        Widgets.box(bx, y, letW, 30f, letting ? "LETTING IN..." : "LET IN BY CODE", letting ? Panel.GOOD : Style.ACCENT, letting && (System.currentTimeMillis() / 600) % 2 == 0);
+        hits.add(bx, y, letW, 30f, "letin");
         float lh = Style.lineHeight(Style.SMALL_FONT);
         boolean fresh = !codeNote.isEmpty() && System.currentTimeMillis() - codeNoteAt < 20000;
         String line = fresh ? codeNote : "No virtual LAN needed: friends paste your code where the host address goes.";

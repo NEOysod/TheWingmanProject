@@ -15,6 +15,7 @@ public final class Hosting {
                 : "all".equals(cfg.modCheck) ? HostSession.MOD_CHECK_ALL : HostSession.MOD_CHECK_CONTENT;
         HostSession session = HostSession.getOrStart(cfg.port, cfg.maxPlayers, cfg.snapshotRate, cfg.playerName,
                 Mods.enabled(), mode);
+        session.setCodeSecret(CodeSecret.get());
         session.setAccess(cfg.password, Mods.gameVersion());
         Conn.compression = cfg.compressLink;
         Conn.udp = cfg.useUdp;

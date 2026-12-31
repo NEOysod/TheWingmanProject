@@ -14,12 +14,17 @@ public class NetTest {
         return join(name, port, mods, "", "");
     }
     static Conn join(String name, int port, ModList mods, String game, String password) throws Exception {
-        Conn c = Conn.open("127.0.0.1", port);
+        Conn c = Conn.open("127.0.0.1", port, password, null);
         Msg.W w = new Msg.W(); w.out.writeInt(Msg.PROTOCOL_VERSION); w.out.writeUTF(name); mods.write(w.out);
-        w.out.writeUTF(game); w.out.writeUTF(password);
+        w.out.writeUTF(game);
         c.send(Msg.HELLO, w.done());
         if (!name.equals("P2")) c.offerCompression(); // P2 never offers, so the host goes on sending to it plain
         return c;
+    }
+    /** Why the door turned someone away, before any hello. */
+    static String doorText(String name, int port, String password) throws Exception {
+        try { join(name, port, MODS, "Starsector 0.98a-RC8", password).close("test"); return "let in"; }
+        catch (java.io.IOException e) { return e.getMessage(); }
     }
     static String rejectText(Conn c, HostSession h) throws Exception {
         Conn.Packet p = waitFor(c, Msg.REJECT, h);
@@ -532,6 +537,8 @@ public class NetTest {
             hc.port = port;
             hc.v4 = new byte[] { 127, 0, 0, 1 };
             hc.v4port = port;
+            hc.secret = new byte[] { 9, 8, 7, 6, 5, 4 };
+            host.setCodeSecret(hc.secret);
             check("a host's join code is not taken for a joiner's", host.letIn(hc.encode()) != null);
             ClientLink.udpOnly = true; // (straight to UDP: as when the host's router won't let TCP in)
             link.connect(hc.encode(), 0, "ByCode", MODS, "", "");
@@ -571,6 +578,7 @@ public class NetTest {
             JoinCode nowhere = new JoinCode();
             nowhere.v4 = new byte[] { 127, 0, 0, 1 };
             nowhere.v4port = port + 3; // nothing there
+            nowhere.secret = new byte[6];
             link.connect(nowhere.encode(), 0, "Waiting", MODS, "", "");
             long wEnd = System.currentTimeMillis() + 8000;
             while (System.currentTimeMillis() < wEnd && link.ownCode == null && link.ownCodeProblem == null) Thread.sleep(20);
@@ -947,8 +955,8 @@ public class NetTest {
 
         // password, game version, kick, keep-alive
         host.setAccess("hunter2", "Starsector 0.98a-RC8");
-        check("no password given: refused and told to type one", rejectText(join("Q1", port, MODS, "Starsector 0.98a-RC8", ""), host).contains("needs a password"));
-        check("wrong password: refused", rejectText(join("Q2", port, MODS, "Starsector 0.98a-RC8", "letmein"), host).contains("Wrong password"));
+        check("no password given: refused and told to type one", doorText("Q1", port, "").contains("needs a password"));
+        check("wrong password: refused", doorText("Q2", port, "letmein").contains("Wrong password"));
         check("different game version: refused with both versions named", rejectText(join("Q3", port, MODS, "Starsector 0.98a-RC7", "hunter2"), host).contains("RC7"));
         int before = host.getPlayers().size();
         host.getOrStart(port, 8, 20, "Host", MODS, HostSession.MOD_CHECK_OFF);

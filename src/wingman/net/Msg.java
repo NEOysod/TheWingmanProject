@@ -6,10 +6,10 @@ import java.io.IOException;
 public final class Msg {
     private Msg() {}
 
-    public static final int PROTOCOL_VERSION = 69;
+    public static final int PROTOCOL_VERSION = 70;
 
     // client -> host
-    public static final byte HELLO = 1;     // int protocol, UTF name, ModList
+    public static final byte HELLO = 1;     // int protocol, UTF name, ModList, UTF game version (the password is proven before this, see SecureIO)
     public static final byte INPUT = 2;     // InputState
     public static final byte SYNC_REQ = 3;  // (empty) client entered a fresh battle, resend everything
     public static final byte CLAIM = 4;     // int seq, int netId (-1 = I left my ship): sent when the player transfers command
