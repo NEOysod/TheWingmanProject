@@ -10,9 +10,11 @@ import com.fs.starfarer.api.GameState;
 import com.fs.starfarer.api.Global;
 import com.fs.starfarer.api.campaign.CampaignFleetAPI;
 import com.fs.starfarer.api.campaign.CampaignUIAPI;
+import com.fs.starfarer.api.campaign.CustomEntitySpecAPI;
 import com.fs.starfarer.api.campaign.InteractionDialogAPI;
 import com.fs.starfarer.api.campaign.LocationAPI;
 import com.fs.starfarer.api.campaign.SectorAPI;
+import com.fs.starfarer.api.campaign.SectorEntityToken;
 import com.fs.starfarer.api.campaign.listeners.CampaignInputListener;
 import com.fs.starfarer.api.campaign.listeners.CampaignUIRenderingListener;
 import com.fs.starfarer.api.combat.ViewportAPI;
@@ -243,8 +245,6 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
         boolean put = jumped || dx * dx + dy * dy > 1500f * 1500f;
         float part = put ? 1f : MapFollow.part(dt);
         f.setLocation(f.getLocation().x + dx * part, f.getLocation().y + dy * part);
-        MapFollow.moving(f, dx * part, dy * part, dt, put);
-        f.setMoveDestination(f.getLocation().x, f.getLocation().y);
         f.setFacing(where.facing);
         follow.frame(s, f, f.getContainingLocation(), where.date, dt, jumped, !where.paused);
     }
@@ -349,9 +349,19 @@ final class MapScreen implements EveryFrameScript, CampaignInputListener, Campai
             if (f.isPlayerFleet()) lit = 1f;
             if (lit < 0.05f) continue;
             float x = view.convertWorldXtoScreenX(f.getLocation().x) / u, y = view.convertWorldYtoScreenY(f.getLocation().y) / u;
-            float r = view.convertWorldXtoScreenX(f.getLocation().x + f.getRadius() + 5f) / u - x;
+            float r = view.convertWorldXtoScreenX(f.getLocation().x + f.getRadius()) / u - x;
             if (x < -r || y < -r || x > Style.sw() + r || y > Style.sh() + r) continue;
-            ring(x, y, r, Style.alpha(f.getIndicatorColor(), Math.round(150 * lit)));
+            ring(x, y, r, Style.alpha(f.getFaction().getColor(), Math.round(150 * lit)));
+        }
+        for (SectorEntityToken e : Global.getSector().getCurrentLocation().getCustomEntities()) { // and those round stations and the like
+            CustomEntitySpecAPI s = e.getCustomEntitySpec();
+            if (s == null || !s.isShowInCampaign() || !s.isRenderCircleIndicator()) continue;
+            float lit = e.hasSensorProfile() ? e.getSensorFaderBrightness() * e.getSensorContactFaderBrightness() : 1f;
+            if (lit < 0.05f) continue;
+            float x = view.convertWorldXtoScreenX(e.getLocation().x) / u, y = view.convertWorldYtoScreenY(e.getLocation().y) / u;
+            float r = view.convertWorldXtoScreenX(e.getLocation().x + e.getRadius()) / u - x;
+            if (x < -r || y < -r || x > Style.sw() + r || y > Style.sh() + r) continue;
+            ring(x, y, r, Style.alpha(e.getFaction().getColor(), Math.round(150 * lit)));
         }
         for (MapFollow.Mark m : follow.marks()) {
             float x = view.convertWorldXtoScreenX(m.x) / u, y = view.convertWorldYtoScreenY(m.y) / u;

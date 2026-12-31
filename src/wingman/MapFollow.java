@@ -199,6 +199,7 @@ final class MapFollow {
                     if (!t.custom || !t.seen) continue;
                     e = make(here, t);
                     if (e == null && !shows(t.type)) continue;
+                    if (e != null) round(e, t, mine.containsKey(t.focus) ? mine.get(t.focus) : null);
                     if (e == null) { Mark m = new Mark(t.name); m.x = t.x; m.y = t.y; thingMarks.add(m); continue; }
                 }
                 if (t.orbits && e.getOrbit() != null) {
@@ -222,11 +223,17 @@ final class MapFollow {
         planets(here);
     }
 
+    /** One made here goes round what it goes round on the host. (Its angle is set by the caller.) */
+    private void round(SectorEntityToken e, MapLive.Thing t, SectorEntityToken focus) {
+        if (focus == null || t.focus.isEmpty() || t.period == 0f || e.getOrbit() != null) return;
+        e.setCircularOrbit(focus, t.angle, t.radius, t.period);
+    }
+
     /** A player gets to see something of this kind. Mods keep helpers of theirs on the map that nobody is meant to see: no mark for those. */
     private static boolean shows(String type) {
         try {
             com.fs.starfarer.api.campaign.CustomEntitySpecAPI s = Global.getSettings().getCustomEntitySpec(type);
-            return s == null || s.isShowInCampaign() && (s.isShowIconOnMap() || s.isShowNameOnMap() || s.isRenderCircleIndicator());
+            return s == null || s.isShowInCampaign() && (s.isShowIconOnMap() || s.isShowNameOnMap());
         } catch (Throwable t) { return true; }
     }
 
@@ -337,6 +344,7 @@ final class MapFollow {
             me.setSensorStrength(now.sensors.base);
             senses(me.getSensorRangeMod(), now.sensors);
             me.setTransponderOn(now.transponder);
+            moving(me, now.vx, now.vy, jumped);
         } catch (Throwable t) { complain("sensors", t); }
         Set<CampaignFleetAPI> seen = new HashSet<CampaignFleetAPI>();
         Set<Integer> marked = new HashSet<Integer>();
@@ -364,7 +372,7 @@ final class MapFollow {
                 float part = put ? 1f : part(dt);
                 f.setLocation(f.getLocation().x + dx * part, f.getLocation().y + dy * part);
                 f.setFacing(w.facing);
-                moving(f, dx * part, dy * part, dt, put);
+                moving(f, w.vx, w.vy, put);
                 f.forceSensorFaderBrightness(w.shown);
                 f.forceSensorContactFaderBrightness(w.contact);
                 f.setHidden(null);
@@ -378,9 +386,14 @@ final class MapFollow {
         }
     }
 
-    /** How fast a fleet goes, for its engines and their trails: the copy stands still, so nothing else follows from it. */
-    static void moving(CampaignFleetAPI f, float dx, float dy, float dt, boolean put) {
-        if (put || dt < 0.001f) f.setVelocity(0f, 0f); else f.setVelocity(dx / dt, dy / dt);
+    /**
+     * How fast a fleet goes and where to, for its engines and their trails (dark near where it is headed): the copy
+     * stands still, so nothing else follows from it. The game keeps the speed twice, in the fleet and in what moves it.
+     */
+    private static void moving(CampaignFleetAPI f, float vx, float vy, boolean put) {
+        f.setVelocity(vx, vy);
+        f.getVelocity().set(vx, vy);
+        f.setMoveDestination(f.getLocation().x + vx * 10f, f.getLocation().y + vy * 10f);
         if (put && f instanceof CampaignFleet && ((CampaignFleet) f).getFleetView() != null) ((CampaignFleet) f).getFleetView().clear(); // (no trail across the map)
     }
 

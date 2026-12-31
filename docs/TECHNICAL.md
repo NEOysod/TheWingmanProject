@@ -312,10 +312,10 @@ big-endian numbers, varints (7 bits per byte), text as length + 2 bytes per char
   (a double, seconds counted by `CampaignLobby.advance` while the map runs).
 - **What moves on it (`net/MapLive`; 9.1), host → joiner with the map open:** `MAP_FLEETS` (96, droppable, each frame
   that something changed, else every 2 s): place, map time, the host fleet's sensor strength and modifiers, transponder,
-  then per fleet the host sees a number, position, facing and its two sensor faders (16 bytes). `MAP_FLEET` (97): what a
+  then per fleet the host sees a number, position, facing, its two sensor faders and its speed (20 bytes). `MAP_FLEET` (97): what a
   number is (id, name, faction, flags, sensor profile, ships); sent before its first position and when it changes; 0 is
   the host's own. `MAP_THINGS` (98): everything else in the place but asteroids, with orbit angle or position, and
-  type/name/faction of custom entities the host sees; on arrival, on change (looked at once a second), every 30 map
+  type/name/faction and orbit (round what, radius, days) of custom entities the host sees; on arrival, on change (looked at once a second), every 30 map
   seconds. All sent again on `OPENED`. Host-side `MapTell`, joiner-side `MapFollow`.
 - **Ramming wrecks (`net/Nudge`):** while our own ship is at a wreck and has knocked it, the joiner's own collision
   moves it, with a light pull to the host's place, until 0.3 s and a round trip after the last knock. A wreck the host
@@ -1704,8 +1704,8 @@ Needs the agent on the host.
   `getOrbit().advance` by the host's map seconds since the packing, kept per place, and corrected by `MAP_THINGS`;
   planets then need `advance(0)` or their picture stays behind. The shown time eases to the told one and never goes
   back. In hyperspace every system is moved on too, since jump points and wells there follow their planets. The date
-  is set through the clock's calendar (its timestamps are below 0). Trails come from running the fleet's view with a
-  velocity worked out from its movement; the rings round fleets are drawn by `MapScreen`, as they go with the interface. Fleets are found by id or built from hull ids; one the host doesn't
+  is set through the clock's calendar (its timestamps are below 0). Trails come from running the fleet's view with the
+  host's speed and a destination ahead of it; the rings round fleets and stations are drawn by `MapScreen`, as they go with the interface. Fleets are found by id or built from hull ids; one the host doesn't
   see is hidden. A new custom entity is made only if its plugin is the game's own (`com.fs.`); others are marks, since a
   mod's plugin may need data it was made with. An orbit or picture that throws is left alone from then on.
 - **Lobby over the map (`MapLobby`):** the title screen's `LobbyScreen` and `RefitScreen` with its own state. The
@@ -1718,7 +1718,7 @@ Needs the agent on the host.
   hang the game. The link is encrypted (4.1b), but only a `verified()` one (password or code) proves the campaign is
   really the host's, so the host refuses the map on any other, and the joiner neither offers, asks for nor opens it.
 - **Not there yet:** markets, intel, and terrain changes (REFRESH asks for a new copy). Fleets built here have bare
-  hulls, no officers.
+  hulls, no officers. Planets may show another side and asteroids lie elsewhere: only looks, not told.
 
 ---
 

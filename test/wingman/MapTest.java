@@ -69,7 +69,7 @@ public class MapTest {
         fs.sensors.base = 300; fs.sensors.flat = 10; fs.sensors.percent = -20; fs.sensors.mult = 0.5f;
         for (int i = 0; i < 300; i++) {
             MapLive.Fleet f = new MapLive.Fleet();
-            f.num = i + 1; f.x = i * 10.5f; f.y = -i; f.facing = i == 0 ? -90f : i * 1.17f; f.shown = i % 2; f.contact = 0.5f;
+            f.num = i + 1; f.x = i * 10.5f; f.y = -i; f.facing = i == 0 ? -90f : i * 1.17f; f.shown = i % 2; f.contact = 0.5f; f.vx = i; f.vy = -i;
             fs.list.add(f);
         }
         MapLive.Fleets fd = MapLive.Fleets.decode(fs.encode());
@@ -77,7 +77,8 @@ public class MapTest {
                 && fd.sensors.percent == -20 && fd.sensors.mult == 0.5f && fd.list.size() == 300, "fleets: round trip");
         check(Math.abs(fd.list.get(0).facing - 270f) < 0.01f && Math.abs(fd.list.get(299).facing - 299 * 1.17f % 360f) < 0.01f, "fleets: facing");
         check(fd.list.get(7).num == 8 && fd.list.get(7).x == 73.5f && fd.list.get(7).shown == 1f && fd.list.get(6).shown == 0f && Math.abs(fd.list.get(7).contact - 0.5f) < 0.01f, "fleets: one of them");
-        check(fs.encode().length < 300 * 18 + 60, "fleets: 16 bytes a fleet");
+        check(fd.list.get(7).vx == 7f && fd.list.get(7).vy == -7f, "fleets: how fast");
+        check(fs.encode().length < 300 * 22 + 64, "fleets: 20 bytes a fleet");
         MapLive.About ab = new MapLive.About();
         ab.num = 4; ab.id = "fleet_1"; ab.name = "Patrol"; ab.faction = "hegemony"; ab.station = true; ab.profile.base = 90;
         for (int i = 0; i < 3; i++) { MapLive.Ship sh = new MapLive.Ship(); sh.id = "m" + i; sh.hullId = "lasher"; sh.name = "HSS " + i; sh.flagship = i == 1; sh.mothballed = i == 2; ab.ships.add(sh); }
@@ -92,6 +93,9 @@ public class MapTest {
         ts.list.add(t1); ts.list.add(t2);
         MapLive.Things td = MapLive.Things.decode(ts.encode());
         check(td.list.size() == 2 && td.list.get(0).angle == 123.5f && td.list.get(0).type.isEmpty() && td.list.get(1).type.equals("comm_relay") && td.list.get(1).y == 9 && !td.list.get(1).orbits, "things: round trip");
+        t2.orbits = true; t2.focus = "jangala"; t2.radius = 400; t2.period = -31;
+        MapLive.Thing round = MapLive.Things.decode(ts.encode()).list.get(1);
+        check(round.focus.equals("jangala") && round.radius == 400 && round.period == -31, "things: what one goes round");
         t2.seen = false;
         check(MapLive.Things.decode(ts.encode()).list.get(1).type.isEmpty(), "things: what the host doesn't see isn't described");
         t1.x = Float.NaN;
@@ -122,6 +126,14 @@ public class MapTest {
         check(hosts.getTimestamp() < 0, "date: below 0");
         MapFollow.date(ours, hosts.getTimestamp());
         check(ours.getTimestamp() == hosts.getTimestamp() && ours.getDateString().equals(hosts.getDateString()) && ours.getHour() == hosts.getHour(), "date: ours follows: " + ours.getDateString() + " / " + hosts.getDateString());
+
+        // ---- a panel's buttons ----
+        java.util.List<float[]> rows = Panel.rows(new float[] { 50, 60, 70 }, 300, 8);
+        check(rows.size() == 1 && rows.get(0)[0] == rows.get(0)[2], "buttons: equal when they fit");
+        rows = Panel.rows(new float[] { 40, 140, 40 }, 300, 8);
+        check(rows.size() == 1 && rows.get(0)[1] >= 140 && Math.abs(rows.get(0)[0] + rows.get(0)[1] + rows.get(0)[2] + 16 - 300) < 0.01f, "buttons: a long label gets its room");
+        rows = Panel.rows(new float[] { 140, 140, 140 }, 300, 8);
+        check(rows.size() == 2 && rows.get(1)[0] == 300, "buttons: a next row when they don't fit");
 
         // ---- the player's own saves, before and after ----
         java.util.List<String> saves = Arrays.asList("Ann, level 3\t100/1", "Bob, level 9\t200/2");

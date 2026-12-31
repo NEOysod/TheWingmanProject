@@ -38,6 +38,9 @@ public final class MapLive {
         return d;
     }
 
+    /** Whole units a second are enough; no number is 0. */
+    static int speed(float v) { return Math.round(Math.max(-32000f, Math.min(32000f, v))); }
+
     static String cap(String s) { return s == null ? "" : s.length() > 200 ? s.substring(0, 200) : s; }
 
     /** How far something is seen from, as the game works it out: its own figure and what changes it. */
@@ -55,6 +58,8 @@ public final class MapLive {
     public static final class Fleet {
         public int num;
         public float x, y, facing, shown = 1f, contact = 1f;
+        /** How fast it goes, for its engines and trail. */
+        public float vx, vy;
     }
 
     /** Every fleet the host sees in the place it is in (one not in here isn't seen), and what the host's own fleet sees with. */
@@ -63,6 +68,8 @@ public final class MapLive {
         public double seconds;
         public Senses sensors = new Senses();
         public boolean transponder;
+        /** How fast the host's own fleet goes. */
+        public float vx, vy;
         public final List<Fleet> list = new ArrayList<Fleet>();
 
         public byte[] encode() {
@@ -72,6 +79,8 @@ public final class MapLive {
                 w.out.writeDouble(seconds);
                 sensors.write(w.out);
                 w.out.writeBoolean(transponder);
+                w.out.writeShort(speed(vx));
+                w.out.writeShort(speed(vy));
                 int n = Math.min(MAX_FLEETS, list.size());
                 w.out.writeShort(n);
                 for (int i = 0; i < n; i++) {
@@ -82,6 +91,8 @@ public final class MapLive {
                     w.out.writeShort(Math.round(((f.facing % 360f) + 360f) % 360f * 100f));
                     w.out.writeByte(Math.round(Math.max(0f, Math.min(1f, f.shown)) * 255f));
                     w.out.writeByte(Math.round(Math.max(0f, Math.min(1f, f.contact)) * 255f));
+                    w.out.writeShort(speed(f.vx));
+                    w.out.writeShort(speed(f.vy));
                 }
             } catch (IOException e) { throw new IllegalStateException(e); }
             return w.done();
@@ -94,6 +105,8 @@ public final class MapLive {
             s.seconds = seconds(in);
             s.sensors = Senses.read(in);
             s.transponder = in.readBoolean();
+            s.vx = in.readShort();
+            s.vy = in.readShort();
             int n = in.readShort() & 0xFFFF;
             if (n > MAX_FLEETS) throw new IOException("too many fleets: " + n);
             for (int i = 0; i < n; i++) {
@@ -104,6 +117,8 @@ public final class MapLive {
                 f.facing = (in.readShort() & 0xFFFF) / 100f;
                 f.shown = (in.readByte() & 0xFF) / 255f;
                 f.contact = (in.readByte() & 0xFF) / 255f;
+                f.vx = in.readShort();
+                f.vy = in.readShort();
                 s.list.add(f);
             }
             return s;
@@ -178,6 +193,9 @@ public final class MapLive {
         public float x, y, facing, angle;
         /** Only for a kind the host sees. */
         public String type = "", name = "", faction = "";
+        /** And if it orbits: round what, how far out and how many days once round, so that one made afresh does too. */
+        public String focus = "";
+        public float radius, period;
     }
 
     public static final class Things {
@@ -202,6 +220,7 @@ public final class MapLive {
                     w.out.writeFloat(t.facing);
                     if (t.orbits) w.out.writeFloat(t.angle);
                     if (named) { w.out.writeUTF(cap(t.type)); w.out.writeUTF(cap(t.name)); w.out.writeUTF(cap(t.faction)); }
+                    if (named && t.orbits) { w.out.writeUTF(cap(t.focus)); w.out.writeFloat(t.radius); w.out.writeFloat(t.period); }
                 }
             } catch (IOException e) { throw new IllegalStateException(e); }
             return w.done();
@@ -224,6 +243,7 @@ public final class MapLive {
                 t.facing = place(in);
                 if (t.orbits) t.angle = place(in);
                 if (t.custom && t.seen) { t.type = in.readUTF(); t.name = in.readUTF(); t.faction = in.readUTF(); }
+                if (t.custom && t.seen && t.orbits) { t.focus = in.readUTF(); t.radius = place(in); t.period = place(in); }
                 s.list.add(t);
             }
             return s;

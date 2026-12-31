@@ -72,6 +72,8 @@ final class MapTell {
             state.seconds = seconds;
             state.sensors = senses(me.getSensorStrength(), me.getSensorRangeMod());
             state.transponder = me.isTransponderOn();
+            state.vx = me.getVelocity().x;
+            state.vy = me.getVelocity().y;
             Set<Integer> seen = new HashSet<Integer>();
             describe(me, 0, now);
             seen.add(0);
@@ -87,6 +89,8 @@ final class MapTell {
                     m.facing = f.getFacing();
                     m.shown = shown;
                     m.contact = contact;
+                    m.vx = f.getVelocity().x;
+                    m.vy = f.getVelocity().y;
                     if (Float.isNaN(m.x) || Float.isNaN(m.y) || Float.isNaN(m.facing)) continue;
                     describe(f, m.num, now);
                     seen.add(m.num);
@@ -193,6 +197,13 @@ final class MapTell {
                     t.type = e.getCustomEntityType() == null ? "" : e.getCustomEntityType();
                     t.name = e.getName() == null ? "" : e.getName();
                     t.faction = e.getFaction() == null ? "" : e.getFaction().getId();
+                    SectorEntityToken round = t.orbits ? e.getOrbitFocus() : null;
+                    if (round != null && round.getId() != null && round.getContainingLocation() == here) {
+                        float dx = t.x - round.getLocation().x, dy = t.y - round.getLocation().y, days = e.getCircularOrbitPeriod();
+                        t.radius = (float) Math.sqrt(dx * dx + dy * dy);
+                        if (days != 0f && Math.abs(days) < 1e6f && t.radius < 1e6f) { t.focus = round.getId(); t.period = days; } // (not a number: neither holds)
+                        else t.radius = 0f;
+                    }
                 }
                 all.list.add(t);
                 h = h * 31 + id.hashCode() * 4L + (t.seen ? 1 : 0) + (t.orbits ? 2 : 0);
